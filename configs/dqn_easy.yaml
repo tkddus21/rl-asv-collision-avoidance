@@ -1,0 +1,29 @@
+# DQN - 쉬운 난이도 (작은 그리드, 적은 장애물)
+algo: dqn
+seed: 0
+total_timesteps: 200000
+
+env:
+  grid_size: 10
+  n_static_obstacles: 2
+  n_dynamic_obstacles: 1
+  safety_radius: 1
+  max_steps: 150
+
+policy:
+  policy: MlpPolicy
+  learning_rate: 0.0001
+  buffer_size: 50000
+  batch_size: 64
+  gamma: 0.99
+  train_freq: 4
+  target_update_interval: 1000
+  exploration_fraction: 0.2
+  exploration_final_eps: 0.05
+
+eval:
+  n_episodes: 50
+
+output:
+  model_path: results/models/dqn_easy.zip
+  log_dir: results/logs/dqn_easy

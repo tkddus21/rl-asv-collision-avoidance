@@ -1,0 +1,29 @@
+# PPO - 중간 난이도 (중간 그리드, 동적 장애물 다수)
+algo: ppo
+seed: 0
+total_timesteps: 500000
+
+env:
+  grid_size: 16
+  n_static_obstacles: 4
+  n_dynamic_obstacles: 3
+  safety_radius: 1
+  max_steps: 250
+
+policy:
+  policy: MlpPolicy
+  learning_rate: 0.0003
+  n_steps: 2048
+  batch_size: 64
+  n_epochs: 10
+  gamma: 0.99
+  gae_lambda: 0.95
+  ent_coef: 0.01
+  clip_range: 0.2
+
+eval:
+  n_episodes: 50
+
+output:
+  model_path: results/models/ppo_medium.zip
+  log_dir: results/logs/ppo_medium
