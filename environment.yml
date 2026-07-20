@@ -1,0 +1,15 @@
+name: rl-asv
+channels:
+  - pytorch
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.10
+  - pip
+  - pytorch>=2.0
+  - numpy
+  - matplotlib
+  - pyyaml
+  - pip:
+      - stable-baselines3[extra]==2.3.2
+      - gymnasium==0.29.1

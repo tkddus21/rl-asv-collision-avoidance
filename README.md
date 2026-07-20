@@ -39,7 +39,12 @@ DQN, PPO 등 강화학습 알고리즘을 그리드월드 시뮬레이션 환경
 ## 설치
 
 ```bash
+# option A: pip
 pip install -r requirements.txt
+
+# option B: conda
+conda env create -f environment.yml
+conda activate rl-asv
 ```
 
 ## 사용법
