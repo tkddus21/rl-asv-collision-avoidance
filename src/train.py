@@ -4,12 +4,13 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from stable_baselines3 import DQN, PPO
+from gymnasium import spaces
+from stable_baselines3 import DQN, PPO, SAC
 from stable_baselines3.common.monitor import Monitor
 
 from src.utils import load_config, make_env, run_name_from_config, set_seed
 
-_ALGOS = {"dqn": DQN, "ppo": PPO}
+_ALGOS = {"dqn": DQN, "ppo": PPO, "sac": SAC}
 
 
 def parse_args() -> argparse.Namespace:
@@ -33,6 +34,12 @@ def main() -> None:
 
     env = Monitor(make_env(config.get("env", {})))
     env.reset(seed=seed)
+
+    if algo_name == "dqn" and isinstance(env.action_space, spaces.Box):
+        raise ValueError(
+            "DQN은 이산 행동공간(Discrete)만 지원합니다. 연속 행동공간(ocean env 등)에는 "
+            "ppo 또는 sac을 사용하세요."
+        )
 
     output = config.get("output", {})
     log_dir = Path(output.get("log_dir", f"results/logs/{run_name}"))

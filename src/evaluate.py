@@ -8,11 +8,12 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
-from stable_baselines3 import DQN, PPO
+from gymnasium import spaces
+from stable_baselines3 import DQN, PPO, SAC
 
 from src.utils import load_config, make_env, run_name_from_config, set_seed
 
-_ALGOS = {"dqn": DQN, "ppo": PPO}
+_ALGOS = {"dqn": DQN, "ppo": PPO, "sac": SAC}
 
 _METRICS_FIELDS = [
     "timestamp",
@@ -36,6 +37,10 @@ def parse_args() -> argparse.Namespace:
 
 
 def evaluate(model, env, n_episodes: int) -> dict[str, float]:
+    # 이산 행동공간(ASVGridEnv)은 SB3가 스칼라 배열을 반환해 int() 캐스팅이 필요하지만,
+    # 연속 행동공간(ASVOceanEnv 등)은 다차원 배열 그대로 step()에 넘겨야 한다.
+    discrete_action = isinstance(env.action_space, spaces.Discrete)
+
     successes = 0
     collisions = 0
     rewards = []
@@ -51,7 +56,9 @@ def evaluate(model, env, n_episodes: int) -> dict[str, float]:
 
         while not done:
             action, _ = model.predict(obs, deterministic=True)
-            obs, reward, terminated, truncated, info = env.step(int(action))
+            if discrete_action:
+                action = int(action)
+            obs, reward, terminated, truncated, info = env.step(action)
             done = terminated or truncated
             ep_reward += reward
             ep_steps += 1
