@@ -2,26 +2,31 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
 from gymnasium import spaces
-from stable_baselines3 import DQN, PPO, SAC
 
-from src.utils import load_config, make_env, run_name_from_config, set_seed
+from src.algos import ALGOS, resolve_algo
+from src.utils import checkpoint_path, load_config, make_env, resolve_run, set_seed
 
-_ALGOS = {"dqn": DQN, "ppo": PPO, "sac": SAC}
+_ALGOS = ALGOS   # 기존 임포트 호환용 별칭 (레지스트리는 src/algos에 하나만 둔다)
 
 _METRICS_FIELDS = [
     "timestamp",
     "run_name",
     "algo",
+    "seed",          # 다중 시드 실험에서 행을 시드별로 묶기 위해 필요
     "n_episodes",
     "success_rate",
-    "collision_rate",
+    "collision_rate",       # 타선박 충돌 + 좌초 (기존 스키마 호환을 위해 합산 유지)
+    "ship_collision_rate",  # 타선박과의 충돌만
+    "grounding_rate",       # 위험물 진입 · 해역 이탈만
     "avg_reward",
     "avg_steps",
     "avg_min_obstacle_distance",
@@ -33,6 +38,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--config", type=str, required=True, help="YAML 설정 파일 경로")
     parser.add_argument("--model-path", type=str, default=None, help="평가할 모델 경로 (.zip)")
     parser.add_argument("--n-episodes", type=int, default=None, help="평가 에피소드 수")
+    parser.add_argument(
+        "--seed", type=int, default=None,
+        help="설정의 seed를 덮어쓴다. train.py에 준 값과 동일하게 주면 해당 시드로 학습된 "
+             "모델을 찾아 평가하고, metrics.csv에 시드가 함께 기록된다.",
+    )
+    parser.add_argument(
+        "--at-step", type=int, default=None,
+        help="최종 모델 대신 해당 스텝의 체크포인트를 평가한다(output.checkpoints로 저장된 것). "
+             "metrics.csv에는 run_name에 _at{스텝}이 붙어 최종 결과와 구분된다.",
+    )
     return parser.parse_args()
 
 
@@ -43,6 +58,7 @@ def evaluate(model, env, n_episodes: int) -> dict[str, float]:
 
     successes = 0
     collisions = 0
+    groundings = 0
     rewards = []
     steps = []
     min_distances = []
@@ -68,6 +84,10 @@ def evaluate(model, env, n_episodes: int) -> dict[str, float]:
             successes += 1
         if info.get("collision"):
             collisions += 1
+        # ocean 환경은 info["collision"]에 좌초를 합산한다(그리드 환경과 스키마를 맞추려고).
+        # 안전성 비교에서는 '타선박 충돌'과 '좌초'가 의미가 다르므로 분리해 둔다.
+        if info.get("grounded"):
+            groundings += 1
         rewards.append(ep_reward)
         steps.append(ep_steps)
         min_distances.append(ep_min_dist)
@@ -75,19 +95,105 @@ def evaluate(model, env, n_episodes: int) -> dict[str, float]:
     return {
         "success_rate": successes / n_episodes,
         "collision_rate": collisions / n_episodes,
+        "ship_collision_rate": (collisions - groundings) / n_episodes,
+        "grounding_rate": groundings / n_episodes,
         "avg_reward": float(np.mean(rewards)),
         "avg_steps": float(np.mean(steps)),
         "avg_min_obstacle_distance": float(np.mean(min_distances)),
     }
 
 
-def append_metrics_csv(path: Path, row: dict[str, float]) -> None:
+def _acquire(fh) -> None:
+    """파일 핸들에 배타 락을 건다. 이미 잠겨 있으면 OSError."""
+    try:
+        import fcntl
+    except ImportError:  # Windows
+        import msvcrt
+        fh.seek(0)
+        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _release(fh) -> None:
+    try:
+        import fcntl
+    except ImportError:  # Windows
+        import msvcrt
+        fh.seek(0)
+        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+@contextlib.contextmanager
+def metrics_lock(path: Path, timeout_s: float = 300.0):
+    """metrics.csv 갱신을 프로세스 간 직렬화한다.
+
+    append_metrics_csv는 스키마가 다를 때 파일 전체를 읽고-고쳐-쓰기 때문에, 여러 평가
+    프로세스가 동시에 돌면(run_comparison.ps1 -Parallel N) 락 없이는 행이 통째로
+    유실된다. 락은 OS가 프로세스 종료 시 자동 해제하므로 잔류 락이 남지 않는다.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    write_header = not path.exists()
-    with open(path, "a", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=_METRICS_FIELDS)
-        if write_header:
+    lock_path = path.with_name(path.name + ".lock")
+    with open(lock_path, "a+b") as fh:
+        if lock_path.stat().st_size == 0:
+            fh.write(b"\0")   # msvcrt는 잠글 바이트가 실제로 있어야 한다
+            fh.flush()
+        deadline = time.monotonic() + timeout_s
+        while True:
+            try:
+                _acquire(fh)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(
+                        f"{timeout_s:.0f}초 안에 {lock_path} 락을 얻지 못했습니다. "
+                        "다른 평가 프로세스가 멈춰 있는지 확인하세요."
+                    ) from None
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            _release(fh)
+
+
+def append_metrics_csv(path: Path, row: dict[str, float]) -> None:
+    """지표 한 줄을 CSV에 덧붙인다 (프로세스 간 안전).
+
+    파일이 이미 있고 헤더가 현재 스키마와 다르면(예: seed 컬럼이 추가되기 전에 만들어진
+    파일) 기존 행을 보존한 채 헤더를 갱신하고 빠진 칸은 빈 값으로 채운다 — 과거 실험
+    기록을 잃지 않으면서 스키마를 진화시키기 위한 처리다.
+    """
+    with metrics_lock(path):
+        _append_metrics_csv_locked(path, row)
+
+
+def _append_metrics_csv_locked(path: Path, row: dict[str, float]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    if not path.exists():
+        with open(path, "a", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=_METRICS_FIELDS)
             writer.writeheader()
+            writer.writerow(row)
+        return
+
+    with open(path, "r", newline="", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        existing_fields = reader.fieldnames or []
+        old_rows = list(reader) if set(existing_fields) != set(_METRICS_FIELDS) else None
+
+    if old_rows is None:  # 스키마가 같으면 그냥 덧붙인다
+        with open(path, "a", newline="", encoding="utf-8") as f:
+            csv.DictWriter(f, fieldnames=_METRICS_FIELDS).writerow(row)
+        return
+
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=_METRICS_FIELDS, extrasaction="ignore")
+        writer.writeheader()
+        for old in old_rows:
+            writer.writerow({k: old.get(k, "") for k in _METRICS_FIELDS})
         writer.writerow(row)
 
 
@@ -108,18 +214,24 @@ def plot_metrics_bar(run_name: str, metrics: dict[str, float], figures_dir: Path
 def main() -> None:
     args = parse_args()
     config = load_config(args.config)
-    run_name = run_name_from_config(args.config)
-
-    seed = config.get("seed", 0)
+    seed, run_name, default_model_path, _ = resolve_run(config, args.config, args.seed)
     set_seed(seed)
 
     algo_name = config["algo"].lower()
-    if algo_name not in _ALGOS:
-        raise ValueError(f"지원하지 않는 알고리즘입니다: {algo_name} (dqn|ppo 중 선택)")
-    algo_cls = _ALGOS[algo_name]
+    algo_cls = resolve_algo(algo_name)
 
-    output = config.get("output", {})
-    model_path = args.model_path or output.get("model_path", f"results/models/{run_name}.zip")
+    if args.at_step is not None:
+        # 같은 실행의 중간 지점과 최종 지점이 metrics.csv에서 섞이면 안 된다
+        default_model_path = checkpoint_path(default_model_path, args.at_step)
+        run_name = f"{run_name}_at{args.at_step}"
+
+    model_path = args.model_path or str(default_model_path)
+    if not Path(model_path).exists():
+        raise FileNotFoundError(
+            f"모델 파일이 없습니다: {model_path}"
+            + ("\n체크포인트를 남기려면 설정의 output.checkpoints에 해당 스텝을 넣고 다시 학습하세요."
+               if args.at_step is not None else "")
+        )
     model = algo_cls.load(model_path)
 
     env = make_env(config.get("env", {}))
@@ -132,6 +244,7 @@ def main() -> None:
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "run_name": run_name,
         "algo": algo_name,
+        "seed": seed,
         "n_episodes": n_episodes,
         **metrics,
     }

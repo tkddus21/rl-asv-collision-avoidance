@@ -7,13 +7,42 @@ __pycache__/
 venv/
 .ipynb_checkpoints/
 
-# Training artifacts
+# ── 학습 산출물 ──────────────────────────────────────────────
+# 크고, 학습을 다시 돌리면 재생성된다.
+# 주의: .gitignore는 줄 끝 주석을 지원하지 않는다. 패턴 뒤에 주석을 붙이면
+#       그 전체가 패턴이 되어 아무것도 무시되지 않는다.
+
+# 정책 가중치 (.zip, 실행당 수 MB)
 results/models/
+# TensorBoard 이벤트 + monitor.csv (학습곡선)
 results/logs/
+# GUI 재생용 에피소드 기록 (.npz)
+results/records/
+# 일괄 실행 로그
+results/run_logs/
 runs/
 *.zip
 *.pt
 *.pth
+
+# ── 평가할 때마다 자동 생성되는 그림 ─────────────────────────
+# evaluate.py가 실행할 때마다 다시 만든다. 폴더 자체는 남아야 하므로
+# .gitkeep만 예외로 둔다.
+results/figures/*
+!results/figures/.gitkeep
+
+# 평가 지표 누적본과 잠금 파일
+results/metrics.csv
+results/metrics.csv.lock
+
+# ── 문서용 그림 ──────────────────────────────────────────────
+# docs/make_figures.py · make_result_figures.py로 재생성한다.
+# 커밋하지 않으므로 GitHub 웹에서 문서를 볼 때 그림은 표시되지 않는다.
+docs/images/
+
+# ── 참고 논문 PDF ────────────────────────────────────────────
+# 12.8 MB로 저장소에서 가장 크다. 코드·문서와 무관한 참고 자료라 제외한다.
+docs/paper/*.pdf
 
 # OS
 .DS_Store

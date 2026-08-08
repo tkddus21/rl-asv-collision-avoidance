@@ -12,18 +12,21 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from stable_baselines3 import PPO, SAC
+from gymnasium import spaces
 
-from src.utils import load_config, make_env, run_name_from_config
-
-_ALGOS = {"ppo": PPO, "sac": SAC}
+from src.algos import resolve_algo
+from src.utils import load_config, make_env, resolve_run
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="학습된 ASVOceanEnv 정책의 항적을 PNG로 저장")
     parser.add_argument("--config", type=str, required=True, help="YAML 설정 파일 경로")
     parser.add_argument("--model-path", type=str, default=None, help="모델 경로 (.zip)")
-    parser.add_argument("--seed", type=int, default=123, help="에피소드 시드")
+    parser.add_argument("--seed", type=int, default=123, help="관찰할 에피소드의 시드")
+    parser.add_argument(
+        "--train-seed", type=int, default=None,
+        help="train.py --seed로 학습한 모델을 볼 때 그 값을 준다(모델 경로의 _s{seed}를 해석).",
+    )
     parser.add_argument("--out-dir", type=str, default="results/figures/ocean_watch", help="프레임 저장 폴더")
     parser.add_argument("--every", type=int, default=5, help="N 스텝마다 한 장씩 저장")
     return parser.parse_args()
@@ -32,16 +35,12 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     config = load_config(args.config)
-    run_name = run_name_from_config(args.config)
+    _, _, default_model_path, _ = resolve_run(config, args.config, args.train_seed)
 
-    algo_name = config["algo"].lower()
-    if algo_name not in _ALGOS:
-        raise ValueError(f"지원하지 않는 알고리즘입니다: {algo_name} (ppo|sac 중 선택 — ocean env는 연속 행동공간)")
+    algo_cls = resolve_algo(config["algo"])
 
-    model_path = args.model_path or config.get("output", {}).get(
-        "model_path", f"results/models/{run_name}.zip"
-    )
-    model = _ALGOS[algo_name].load(model_path)
+    model_path = args.model_path or str(default_model_path)
+    model = algo_cls.load(model_path)
 
     env_config = dict(config.get("env", {}))
     env_config["render_mode"] = "rgb_array"
@@ -58,8 +57,13 @@ def main() -> None:
 
     import matplotlib.pyplot as plt
 
+    # 이산화 래퍼를 쓴 설정(dqn/sarsa)은 SB3가 스칼라 배열을 반환하므로 int 캐스팅이 필요하다
+    discrete_action = isinstance(env.action_space, spaces.Discrete)
+
     while not done:
         action, _ = model.predict(obs, deterministic=True)
+        if discrete_action:
+            action = int(action)
         obs, reward, terminated, truncated, info = env.step(action)
         total += reward
         done = terminated or truncated

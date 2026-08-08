@@ -3,7 +3,7 @@
 ASVGridEnv(이산 좌표·이산 행동)와 달리 연속 좌표·연속 행동(러더/스로틀)을 쓰며,
 선박은 1차 노모토 모델로 관성·회두 지연을 갖는다. 기후(에피소드 단위 통계적 레짐)가
 해양(에피소드 중 서서히 변하는 순간 필드: 해류/바람/파고)의 하이퍼파라미터를 정하는
-2계층 구조다. 세부 설계 근거는 docs/code-analysis.md 참고.
+2계층 구조다. 세부 설계 근거는 docs/simulator.md 참고.
 
 ASVGridEnv는 그대로 두고 병렬로 추가된 세 번째 세대의 환경이다.
 """
@@ -509,6 +509,59 @@ class ASVOceanEnv(gym.Env):
             "climate_regime": self._climate.name if self._climate else None,
             "sim_time_s": self._sim_time,
             "step_count": self._step_count,
+        }
+
+    # -------------------------------------------------------------- snapshot
+
+    def state_snapshot(self) -> dict[str, Any]:
+        """한 프레임을 그리는 데 필요한 전체 상태.
+
+        기록·GUI 전용이며 학습 경로에서는 호출되지 않는다. `_get_info()`에 넣지 않은 이유는
+        그쪽이 매 스텝 불리기 때문이다 — 배열 복사를 거기 넣으면 학습 30회 x 600k 스텝에
+        고스란히 비용이 붙는다. 그래서 필요할 때만 부르는 별도 통로로 뺐다.
+
+        `_get_info()`가 이미 주는 것(agent_pos·goal_pos·climate_regime·sim_time_s·
+        step_count)과 겹치지 않게, 여기서는 거기 없는 것만 담는다.
+        """
+        traffic_pos = self._traffic.positions()
+        traffic_heading = self._traffic.headings()
+        if len(traffic_pos) > 0:
+            traffic = np.column_stack([traffic_pos, traffic_heading]).astype(np.float32)
+        else:
+            traffic = np.zeros((0, 3), dtype=np.float32)
+
+        return {
+            # x, y, heading, 전진속도, 회두각속도
+            "own": np.array([self._own.x, self._own.y, self._own.heading_rad,
+                             self._own.u_mps, self._own.r_rad_s], dtype=np.float32),
+            "traffic": traffic,                                  # (N, 3) x, y, heading
+            "goal": self._goal.astype(np.float32).copy(),
+            "hazards": self._hazards.astype(np.float32).copy(),
+            "climate": self._climate.name if self._climate else None,
+            "sim_time_s": float(self._sim_time),
+            "step_count": int(self._step_count),
+        }
+
+    def field_snapshot(self, grid_n: int = 16) -> dict[str, np.ndarray]:
+        """해류·바람·파고를 grid_n x grid_n 격자로 조회.
+
+        필드는 `ocean_field.update_interval_s`(기본 60초)마다만 갱신되므로 매 스텝 부를
+        필요가 없다. 30분 에피소드라면 31장이면 충분하다.
+
+        반환 배열은 imshow 관례(행=y)에 맞춰 (grid_n, grid_n[, 2]) 형태다.
+        """
+        if self._ocean is None:
+            raise RuntimeError("reset()을 먼저 호출해야 합니다.")
+
+        axis = np.linspace(0.0, self.world_size_m, grid_n)
+        gx, gy = np.meshgrid(axis, axis)
+        pts = np.stack([gx.ravel(), gy.ravel()], axis=-1)
+
+        hs, _ = self._ocean.query_wave(pts)
+        return {
+            "current": self._ocean.query_current(pts).reshape(grid_n, grid_n, 2).astype(np.float32),
+            "wind": self._ocean.query_wind(pts).reshape(grid_n, grid_n, 2).astype(np.float32),
+            "wave": np.asarray(hs).reshape(grid_n, grid_n).astype(np.float32),
         }
 
     # ---------------------------------------------------------------- render

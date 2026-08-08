@@ -39,7 +39,7 @@ env:
     include_climate_onehot: true
   reward:
     shaping_alpha: 0.01
-    shaping_gamma: 1.0   # 1.0 = 순수 진행 보상. <1이면 원거리 정지만으로 보상 발생 (docs/ocean-simulator.md 참고)
+    shaping_gamma: 1.0   # 1.0 = 순수 진행 보상. <1이면 원거리 정지만으로 보상 발생 (docs/simulator.md 참고)
     cpa_safety_domain_m: 100.0
     cpa_time_horizon_s: 120.0
     cpa_penalty_scale: 5.0

@@ -32,7 +32,10 @@ DQN, PPO, SAC 등 강화학습 알고리즘을 시뮬레이션 환경에 적용�
 │   │   ├── __init__.py        # ASVGrid-v0 / ASVOcean-v0 등록
 │   │   ├── asv_grid_env.py    # 그리드월드 환경
 │   │   ├── asv_ocean_env.py   # 기후·해양 결합 연속제어 환경
+│   │   ├── discretize.py      # 연속 행동 → 21개 이산 버튼 (DQN/SARSA용)
 │   │   └── ocean/             # 물리 엔진 (필드 생성기·선박 동역학·트래픽·보상·렌더러)
+│   ├── algos/                 # Expected SARSA + 알고리즘 레지스트리
+│   ├── viz/                   # 에피소드 기록·재생 (record·recorder·artist·app)
 │   ├── train.py
 │   ├── evaluate.py
 │   └── utils.py
@@ -45,6 +48,7 @@ DQN, PPO, SAC 등 강화학습 알고리즘을 시뮬레이션 환경에 적용�
 │
 ├── watch_policy.py            # ASVGridEnv 정책 항적 관찰 (터미널 ASCII)
 ├── watch_ocean_policy.py      # ASVOceanEnv 정책 항적 저장 (matplotlib PNG)
+├── watch_gui.py               # ASVOceanEnv 재생 뷰어 (Tkinter — 되감기·스크럽)
 │
 ├── notebooks/
 │   └── run_colab.ipynb
@@ -54,9 +58,12 @@ DQN, PPO, SAC 등 강화학습 알고리즘을 시뮬레이션 환경에 적용�
 │   └── metrics.csv
 │
 └── docs/
-    ├── run-guide.md           # 코드별 실행 가이드 (실측 검증 포함)
-    ├── code-analysis.md       # 코드 분석 + ASVOceanEnv 설계 기록
-    └── paper/
+    ├── getting-started.md     # 실행 안내 (설치·코드 4종 실행·문제 해결)
+    ├── simulator.md           # 시뮬레이터 제작기·기술 명세·YAML·용어집
+    ├── experiments.md         # 평가 프로토콜·실험 결과·다음 단계
+    ├── make_figures.py        # simulator.md 그림 11장 생성
+    ├── make_result_figures.py # experiments.md 그림 4장 생성
+    └── images/
 ```
 
 ## 설치
@@ -74,7 +81,7 @@ conda activate rl-asv
 
 > ⚠️ 반드시 저장소 루트에서 `-m` 모듈 형태로 실행해야 한다.
 > `python src/train.py`는 `ModuleNotFoundError`로 실패한다
-> ([docs/run-guide.md](docs/run-guide.md) 참고).
+> ([docs/getting-started.md](docs/getting-started.md) 참고).
 
 ### 학습
 
@@ -102,7 +109,13 @@ python -m src.evaluate --config configs/sac_ocean_calm.yaml
 ```bash
 python watch_policy.py --config configs/dqn_easy.yaml              # 그리드: 터미널 ASCII
 python watch_ocean_policy.py --config configs/sac_ocean_calm.yaml  # 오션: PNG 프레임 저장
+
+# 오션: GUI 재생 뷰어 — 되감기·스크럽·실패 에피소드 필터 (권장)
+python watch_gui.py --config configs/a2c_ocean_calm_600k.yaml --train-seed 0
 ```
+
+`watch_gui.py`는 정책을 먼저 굴려 `results/records/`에 기록해 두고 그것을 재생한다.
+실행과 재생이 분리되어 있어 **실패한 에피소드를 되감아 볼 수 있다.** 신규 의존성은 없다.
 
 ### 테스트
 
@@ -134,11 +147,17 @@ Gymnasium 인터페이스를 따르는 2D 그리드월드로, 자율운항선박
 
 ## 문서
 
-- [docs/ocean-simulator.md](docs/ocean-simulator.md) — **ASVOceanEnv 전용 기술 문서.**
+문서는 세 개다. 찾는 질문에 따라 고르면 된다.
+
+- [docs/getting-started.md](docs/getting-started.md) — **어떻게 돌리나.**
+  환경 준비(Python 3.11 · venv 2벌), 코드 4종의 실행 방법(과거 팀 Tkinter·TensorFlow 데모,
+  현재 SB3 파이프라인, ASVOceanEnv + GUI 뷰어), VS Code 설정, 자주 겪는 문제,
+  실행 검증 기록. 부록에 저장소 코드 계통 분석과 파일별 인덱스.
+- [docs/simulator.md](docs/simulator.md) — **이게 뭐고 어떻게 동작하나.**
+  ASVOceanEnv를 무엇을 왜 어떤 순서로 만들었는지(그림 11장)와 기술 명세를 함께 담았다.
   기후·해양 데이터 모델, 선박 동역학과 캘리브레이션, MDP 명세, YAML 전체 레퍼런스,
-  구현 검토 결과(수정된 문제·알려진 한계), 보상 튜닝 가이드, 확장 로드맵.
-- [docs/run-guide.md](docs/run-guide.md) — **코드별 실행 가이드.** 시뮬레이터 실행, 학습,
-  GUI 시각화를 코드 4종별로 정리. 의존성 설치, VS Code 설정, 자주 겪는 문제, 실행 검증 기록 포함.
-- [docs/code-analysis.md](docs/code-analysis.md) — 저장소 전체 코드 분석. 환경/보상/관측 설계,
-  학습·평가 파이프라인, `examples/`의 과거 팀 코드(김은서팀·손선아팀) 분석, 확인된 문제점,
-  ASVOceanEnv 설계 기록.
+  검증에서 잡은 버그, 보상 튜닝 가이드, 비전공자용 용어집.
+- [docs/experiments.md](docs/experiments.md) — **무엇을 알아냈나.**
+  평가 프로토콜과 지표 해설("성공률 0.95"가 정확히 무슨 뜻인가), 6설정 × 5시드 × 2예산의
+  실험 결과와 세 가지 핵심 비교, 가치기반이 빠지는 '정지 함정' 기전 분석, 기각된 감마 가설,
+  스레드 수 재현성 경고, 그리고 다음 단계 로드맵. 그림 4장.

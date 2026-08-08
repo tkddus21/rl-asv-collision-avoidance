@@ -1,0 +1,76 @@
+# gamma 파일럿 — PPO / gamma=0.999
+#
+# 목적: gamma=0.99(유효시야 100스텝)가 실측 에피소드 길이(196~804스텝)에 비해
+# 너무 짧아 도달 보너스 +100이 사실상 보이지 않는다는 가설을 검증한다.
+#   gamma=0.99  -> PPO(804스텝)에게 보너스 체감값 +0.03
+#   gamma=0.999 -> 같은 조건에서 +44.8
+# 판정 기준: PPO의 시간초과 0.24가 줄어드는가 / DQN의 가치추정이 발산하지 않는가.
+#
+# shaping_gamma는 1.0으로 유지한다 — gamma에 맞추면 '멀리서 멈춰 있기'에 보상이
+# 붙는 배회 버그가 약한 형태로 되살아난다(docs/simulator.md 참고).
+# 시드 0,1 두 개만 돌리는 파일럿이며 본 실험 설정이 아니다.
+algo: ppo
+seed: 0
+total_timesteps: 300000
+env:
+  type: ocean
+  world_size_m: 2000.0
+  dt_s: 1.0
+  physics_substeps: 4
+  max_episode_time_s: 1800
+  goal_radius_m: 30.0
+  climate:
+    mode: fixed
+    fixed_regime: calm
+  ocean_field:
+    resolution: 32
+    update_interval_s: 60.0
+    current_correlation_length_m: 800.0
+    wind_correlation_length_m: 1500.0
+    wave_correlation_length_m: 1000.0
+  ship:
+    length_m: 30.0
+    max_speed_mps: 7.0
+    max_rudder_deg: 35
+    nomoto_T: 8.0
+    nomoto_K: 0.15
+    hs_limit_m: 3.0
+  traffic:
+    n_dynamic_ships: 4
+    reactive_fraction: 0.3
+  hazards:
+    n_static: 3
+    min_hazard_radius_m: 20.0
+  observation:
+    max_tracked_ships: 5
+    max_tracked_hazards: 3
+    forecast_points_m:
+    - 200
+    - 500
+    include_climate_onehot: true
+  reward:
+    shaping_alpha: 0.01
+    shaping_gamma: 1.0
+    cpa_safety_domain_m: 100.0
+    cpa_time_horizon_s: 120.0
+    cpa_penalty_scale: 5.0
+    seakeeping_penalty_scale: 2.0
+    fuel_cost_scale: 0.01
+    collision_penalty: -100.0
+    grounding_penalty: -100.0
+    goal_bonus: 100.0
+policy:
+  policy: MlpPolicy
+  learning_rate: 0.0003
+  n_steps: 2048
+  batch_size: 256
+  n_epochs: 10
+  gamma: 0.999
+  gae_lambda: 0.95
+  ent_coef: 0.01
+  clip_range: 0.2
+eval:
+  n_episodes: 50
+output:
+  model_path: results/models/pilot_ppo_g999.zip
+  log_dir: results/logs/pilot_ppo_g999

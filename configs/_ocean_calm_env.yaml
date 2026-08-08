@@ -1,0 +1,60 @@
+# 비교 실험용 공통 환경 정의 (참조용 사본 — train.py가 직접 읽지는 않는다)
+#
+# 이산/연속 제어 비교 실험(sarsa / dqn / ppo_discrete / ppo / sac)의 모든 설정은
+# 아래 env 블록을 **글자 그대로** 공유해야 한다. 하나라도 다르면 알고리즘 효과와
+# 환경 효과가 섞여(교락) 비교가 무의미해진다.
+#   - discretize 키의 유무만이 이산/연속을 가른다.
+#   - 레짐을 calm으로 고정한 이유: 폭풍은 파도 페널티 누적으로 |Q|가 2900까지 커져
+#     가치기반(dqn/sarsa)의 회귀 대상으로 부적합하다(실측). docs/simulator.md 참고.
+env:
+  type: ocean
+  world_size_m: 2000.0
+  dt_s: 1.0
+  physics_substeps: 4
+  max_episode_time_s: 1800
+  goal_radius_m: 30.0
+  climate:
+    mode: fixed
+    fixed_regime: calm
+  ocean_field:
+    resolution: 32
+    update_interval_s: 60.0
+    current_correlation_length_m: 800.0
+    wind_correlation_length_m: 1500.0
+    wave_correlation_length_m: 1000.0
+  ship:
+    length_m: 30.0
+    max_speed_mps: 7.0
+    max_rudder_deg: 35
+    nomoto_T: 8.0
+    nomoto_K: 0.15
+    hs_limit_m: 3.0
+  traffic:
+    n_dynamic_ships: 4
+    reactive_fraction: 0.3
+  hazards:
+    n_static: 3
+    min_hazard_radius_m: 20.0
+  observation:
+    max_tracked_ships: 5
+    max_tracked_hazards: 3
+    forecast_points_m: [200, 500]
+    include_climate_onehot: true
+  reward:
+    shaping_alpha: 0.01
+    shaping_gamma: 1.0
+    cpa_safety_domain_m: 100.0
+    cpa_time_horizon_s: 120.0
+    cpa_penalty_scale: 5.0
+    seakeeping_penalty_scale: 2.0
+    fuel_cost_scale: 0.01
+    collision_penalty: -100.0
+    grounding_penalty: -100.0
+    goal_bonus: 100.0
+
+# 이산화 설정 (dqn / sarsa / ppo_discrete 가 공유)
+#   러더는 비균등이다 — 선회 반경이 러더각에 반비례하지 않아(0.125/0.25/0.5/1.0 에서
+#   각각 509/254/127/63 m) 의미 있는 해상도가 0 근처에 몰려 있기 때문이다.
+discretize:
+  rudder_levels: [-1.0, -0.5, -0.2, 0.0, 0.2, 0.5, 1.0]
+  throttle_levels: [0.0, 0.5, 1.0]

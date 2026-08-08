@@ -1,0 +1,73 @@
+# PPO - 연속 행동 / 평온 레짐  [대조군]
+#
+# 이산/연속 제어 비교 실험용. env 블록은 sac_ocean_calm.yaml과 **글자 그대로 동일**하며
+# ppo_ocean_calm_discrete.yaml과 짝을 이뤄
+#   '행동 표현(이산 vs 연속)의 순수 효과'를 분리하는 대조군이다.
+# 비교 프로토콜: 동일 환경 스텝(300k), 동일 시드. 결과는 results/metrics.csv에 누적된다.
+algo: ppo
+seed: 0
+total_timesteps: 300000
+
+env:
+  type: ocean
+  world_size_m: 2000.0
+  dt_s: 1.0
+  physics_substeps: 4
+  max_episode_time_s: 1800
+  goal_radius_m: 30.0
+  climate:
+    mode: fixed
+    fixed_regime: calm
+  ocean_field:
+    resolution: 32
+    update_interval_s: 60.0
+    current_correlation_length_m: 800.0
+    wind_correlation_length_m: 1500.0
+    wave_correlation_length_m: 1000.0
+  ship:
+    length_m: 30.0
+    max_speed_mps: 7.0
+    max_rudder_deg: 35
+    nomoto_T: 8.0
+    nomoto_K: 0.15
+    hs_limit_m: 3.0
+  traffic:
+    n_dynamic_ships: 4
+    reactive_fraction: 0.3
+  hazards:
+    n_static: 3
+    min_hazard_radius_m: 20.0
+  observation:
+    max_tracked_ships: 5
+    max_tracked_hazards: 3
+    forecast_points_m: [200, 500]
+    include_climate_onehot: true
+  reward:
+    shaping_alpha: 0.01
+    shaping_gamma: 1.0   # 1.0 = 순수 진행 보상. <1이면 원거리 정지만으로 보상 발생 (docs/simulator.md 참고)
+    cpa_safety_domain_m: 100.0
+    cpa_time_horizon_s: 120.0
+    cpa_penalty_scale: 5.0
+    seakeeping_penalty_scale: 2.0
+    fuel_cost_scale: 0.01
+    collision_penalty: -100.0
+    grounding_penalty: -100.0
+    goal_bonus: 100.0
+
+policy:
+  policy: MlpPolicy
+  learning_rate: 0.0003
+  n_steps: 2048
+  batch_size: 256
+  n_epochs: 10
+  gamma: 0.99
+  gae_lambda: 0.95
+  ent_coef: 0.01
+  clip_range: 0.2
+
+eval:
+  n_episodes: 50
+
+output:
+  model_path: results/models/ppo_ocean_calm.zip
+  log_dir: results/logs/ppo_ocean_calm

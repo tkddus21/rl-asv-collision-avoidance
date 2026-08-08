@@ -1,0 +1,77 @@
+# ppo_ocean_calm — 예산 2배(600k) / 300k 체크포인트 포함
+#
+# 목적: 300k에서 A2C만 수렴하고 SARSA(+27.5)·PPO(+12~18)는 아직 상승 중이었다.
+# "A2C가 좋은 게 아니라 A2C만 수렴한 것"이라는 반론을 차단하기 위한 실행이다.
+#
+# 300k 체크포인트를 함께 남겨 한 번의 학습으로 두 예산 지점을 얻는다. 체크포인트는
+# 단독 학습보다 정책 갱신 1회만큼 덜 학습된 상태다(src/train.py 참고).
+#
+# gamma는 0.99를 유지한다. gamma=0.999 파일럿(5시드)에서 세 알고리즘 모두 개선이
+# 없었고 PPO의 시간초과는 오히려 0.24 -> 0.34로 악화됐다.
+algo: ppo
+seed: 0
+total_timesteps: 600000
+env:
+  type: ocean
+  world_size_m: 2000.0
+  dt_s: 1.0
+  physics_substeps: 4
+  max_episode_time_s: 1800
+  goal_radius_m: 30.0
+  climate:
+    mode: fixed
+    fixed_regime: calm
+  ocean_field:
+    resolution: 32
+    update_interval_s: 60.0
+    current_correlation_length_m: 800.0
+    wind_correlation_length_m: 1500.0
+    wave_correlation_length_m: 1000.0
+  ship:
+    length_m: 30.0
+    max_speed_mps: 7.0
+    max_rudder_deg: 35
+    nomoto_T: 8.0
+    nomoto_K: 0.15
+    hs_limit_m: 3.0
+  traffic:
+    n_dynamic_ships: 4
+    reactive_fraction: 0.3
+  hazards:
+    n_static: 3
+    min_hazard_radius_m: 20.0
+  observation:
+    max_tracked_ships: 5
+    max_tracked_hazards: 3
+    forecast_points_m:
+    - 200
+    - 500
+    include_climate_onehot: true
+  reward:
+    shaping_alpha: 0.01
+    shaping_gamma: 1.0
+    cpa_safety_domain_m: 100.0
+    cpa_time_horizon_s: 120.0
+    cpa_penalty_scale: 5.0
+    seakeeping_penalty_scale: 2.0
+    fuel_cost_scale: 0.01
+    collision_penalty: -100.0
+    grounding_penalty: -100.0
+    goal_bonus: 100.0
+policy:
+  policy: MlpPolicy
+  learning_rate: 0.0003
+  n_steps: 2048
+  batch_size: 256
+  n_epochs: 10
+  gamma: 0.99
+  gae_lambda: 0.95
+  ent_coef: 0.01
+  clip_range: 0.2
+eval:
+  n_episodes: 50
+output:
+  model_path: results/models/ppo_ocean_calm_600k.zip
+  log_dir: results/logs/ppo_ocean_calm_600k
+  checkpoints:
+  - 300000

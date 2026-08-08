@@ -1,0 +1,76 @@
+# A2C - 연속 행동 / 평온 레짐
+#
+# 이산/연속 제어 비교 실험용. env 블록은 다른 비교 설정과 **글자 그대로 동일**하며
+# ppo_ocean_calm.yaml과 짝을 이뤄 on-policy 알고리즘 간 비교를 이룬다.
+#
+# 하이퍼파라미터는 PPO와 맞출 수 있는 것은 모두 맞췄다(learning_rate·gamma·gae_lambda·
+# ent_coef). 그래야 PPO와의 차이가 '갱신 방식'(A2C는 롤아웃당 1회 경사, PPO는 클리핑
+# 다중 에폭)에서만 나온다. A2C는 batch_size·n_epochs·clip_range를 받지 않는다.
+#   n_steps는 SB3 기본값이 5인데 이 환경의 에피소드가 평균 600스텝이라 너무 짧다.
+#   32로 올려 잡았다(그래도 PPO의 2048보다 훨씬 짧은 것이 A2C의 특성이다).
+algo: a2c
+seed: 0
+total_timesteps: 300000
+
+env:
+  type: ocean
+  world_size_m: 2000.0
+  dt_s: 1.0
+  physics_substeps: 4
+  max_episode_time_s: 1800
+  goal_radius_m: 30.0
+  climate:
+    mode: fixed
+    fixed_regime: calm
+  ocean_field:
+    resolution: 32
+    update_interval_s: 60.0
+    current_correlation_length_m: 800.0
+    wind_correlation_length_m: 1500.0
+    wave_correlation_length_m: 1000.0
+  ship:
+    length_m: 30.0
+    max_speed_mps: 7.0
+    max_rudder_deg: 35
+    nomoto_T: 8.0
+    nomoto_K: 0.15
+    hs_limit_m: 3.0
+  traffic:
+    n_dynamic_ships: 4
+    reactive_fraction: 0.3
+  hazards:
+    n_static: 3
+    min_hazard_radius_m: 20.0
+  observation:
+    max_tracked_ships: 5
+    max_tracked_hazards: 3
+    forecast_points_m: [200, 500]
+    include_climate_onehot: true
+  reward:
+    shaping_alpha: 0.01
+    shaping_gamma: 1.0   # 1.0 = 순수 진행 보상. <1이면 원거리 정지만으로 보상 발생 (docs/simulator.md 참고)
+    cpa_safety_domain_m: 100.0
+    cpa_time_horizon_s: 120.0
+    cpa_penalty_scale: 5.0
+    seakeeping_penalty_scale: 2.0
+    fuel_cost_scale: 0.01
+    collision_penalty: -100.0
+    grounding_penalty: -100.0
+    goal_bonus: 100.0
+
+policy:
+  policy: MlpPolicy
+  learning_rate: 0.0003   # PPO와 동일
+  n_steps: 32             # SB3 기본값 5는 이 환경(에피소드 ~600스텝)에 너무 짧다
+  gamma: 0.99             # PPO와 동일
+  gae_lambda: 0.95        # PPO와 동일 (SB3 A2C 기본값은 1.0)
+  ent_coef: 0.01          # PPO와 동일
+  vf_coef: 0.5
+  max_grad_norm: 0.5
+
+eval:
+  n_episodes: 50
+
+output:
+  model_path: results/models/a2c_ocean_calm.zip
+  log_dir: results/logs/a2c_ocean_calm

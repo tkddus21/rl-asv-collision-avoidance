@@ -32,7 +32,7 @@ class ClimateRegime:
 
 
 # 실측 통계가 아닌 임의 설계값이다 — 절차적 합성 데이터 요구사항상 문제는 아니지만
-# 명시해 둔다 (docs/code-analysis.md 참고).
+# 명시해 둔다 (docs/simulator.md 참고).
 CLIMATE_REGISTRY: dict[str, ClimateRegime] = {
     "calm": ClimateRegime(
         name="calm",

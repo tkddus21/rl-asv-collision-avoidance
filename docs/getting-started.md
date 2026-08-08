@@ -1,23 +1,24 @@
-# 팀별 코드 실행 가이드 — 시뮬레이터 / 학습 / GUI 시각화
+# 실행 안내
 
-> 이 저장소는 **같은 주제(자율운항선박 충돌회피 RL)를 연구한 여러 팀의 코드**를 모아둔 것이다.
-> 팀마다 스택·인터페이스·실행 방법이 전부 다르므로, 코드별로 나눠 정리한다.
-> 코드 내부 구조 분석은 [code-analysis.md](code-analysis.md) 참조.
-
----
+> 이 저장소의 코드를 **실제로 돌리기 위한** 문서다. 환경 준비, 코드 4종의 실행 방법,
+> VS Code 설정, 자주 겪는 문제, 그리고 실행이 되는지 직접 확인한 기록을 담는다.
+>
+> 시뮬레이터가 어떻게 만들어졌고 어떻게 동작하는지는 [simulator.md](simulator.md),
+> 실험 결과는 [experiments.md](experiments.md)를 보라.
 
 ## 목차
 
-1. [한눈에 보기](#1-한눈에-보기)
-2. [공통 준비 — 실행 환경 2개 분리](#2-공통-준비--실행-환경-2개-분리)
-3. [코드 1 김은서팀 — Tkinter 시뮬레이터](#3-코드-1-김은서팀--tkinter-시뮬레이터)
-4. [코드 2 손선아팀 — TensorFlow 에이전트 학습 + GUI](#4-코드-2-손선아팀--tensorflow-에이전트-학습--gui)
-5. [코드 3 현재 파이프라인 — SB3 학습 + 시각화 스크립트](#5-코드-3-현재-파이프라인--sb3-학습--시각화-스크립트)
-6. [코드 4 ASVOceanEnv — 기후·해양 결합 연속제어 시뮬레이터](#6-코드-4-asvoceanenv--기후해양-결합-연속제어-시뮬레이터)
-7. [VS Code에서 실행하기](#7-vs-code에서-실행하기)
-8. [자주 겪는 문제와 해결](#8-자주-겪는-문제와-해결)
-9. [실행 순서 추천](#9-실행-순서-추천)
-10. [부록 — 실행 검증 기록](#부록--실행-검증-기록)
+- [1. 한눈에 보기](#1-한눈에-보기)
+- [2. 공통 준비 — 실행 환경 2개 분리](#2-공통-준비--실행-환경-2개-분리)
+- [3. 코드 1 김은서팀 — Tkinter 시뮬레이터](#3-코드-1-김은서팀--tkinter-시뮬레이터)
+- [4. 코드 2 손선아팀 — TensorFlow 에이전트 학습 + GUI](#4-코드-2-손선아팀--tensorflow-에이전트-학습--gui)
+- [5. 코드 3 현재 파이프라인 — SB3 학습 + 시각화 스크립트](#5-코드-3-현재-파이프라인--sb3-학습--시각화-스크립트)
+- [6. 코드 4 ASVOceanEnv — 기후·해양 결합 연속제어 시뮬레이터](#6-코드-4-asvoceanenv--기후해양-결합-연속제어-시뮬레이터)
+- [7. VS Code에서 실행하기](#7-vs-code에서-실행하기)
+- [8. 자주 겪는 문제와 해결](#8-자주-겪는-문제와-해결)
+- [9. 실행 순서 추천](#9-실행-순서-추천)
+- [부록 A — 실행 검증 기록](#부록-a--실행-검증-기록)
+- [부록 B — 저장소 코드 계통 분석](#부록-b--저장소-코드-계통-분석)
 
 ---
 
@@ -28,20 +29,22 @@
 | **역할** | 시뮬레이터(환경) 단독 | 에이전트 학습 + 평가 | 설정 기반 학습·평가 파이프라인 | 같은 파이프라인의 3번째 세대 환경 |
 | **스택** | Tkinter + NumPy + Pillow | TensorFlow/Keras (① 환경을 사용) | Gymnasium + Stable-Baselines3 (PyTorch) | 동일 (신규 의존성 0개) |
 | **쓸 환경** | `.venv-examples` | `.venv-examples` | `.venv` | `.venv` (③과 동일, 새 환경 불필요) |
-| **시뮬레이터 실행** | `python gridworld_env_demo.py` | 학습 스크립트가 내부에서 생성 | 직접 실행 진입점 없음 → `watch_policy.py` | 직접 실행 진입점 없음 → `watch_ocean_policy.py` |
-| **학습** | ❌ 없음 (랜덤 정책만) | ✅ SARSA / DQN / A2C / PPO | ✅ DQN / PPO (이산) | ✅ PPO / SAC (연속) |
-| **GUI 시각화** | ✅ Tkinter 창 (기본 동작) | ✅ Tkinter 창 (학습·평가 모두) | ❌ 없음 — 터미널 ASCII 렌더만 | ✅ matplotlib PNG(quiver+contourf) |
-| **결과 저장** | ❌ 없음 | ❌ **없음** (stdout 출력만) | ✅ 모델 `.zip` + CSV + PNG + TensorBoard | ✅ 동일 |
-| **헤드리스 실행** | 불가 (디스플레이 필요) | 불가 | 가능 | 가능 |
+| **시뮬레이터 실행** | `python gridworld_env_demo.py` | 학습 스크립트가 내부에서 생성 | 직접 실행 진입점 없음 → `watch_policy.py` | `watch_gui.py` (재생 뷰어) · `watch_ocean_policy.py` (PNG) |
+| **학습** | ❌ 없음 (랜덤 정책만) | ✅ SARSA / DQN / A2C / PPO | ✅ DQN / PPO (이산) | ✅ PPO / A2C / SAC (연속) · DQN / SARSA (이산화 래퍼) |
+| **GUI 시각화** | ✅ Tkinter 창 (기본 동작) | ✅ Tkinter 창 (학습·평가 모두) | ❌ 없음 — 터미널 ASCII 렌더만 | ✅ **Tkinter 재생 뷰어** (되감기·스크럽) + PNG |
+| **결과 저장** | ❌ 없음 | ❌ **없음** (stdout 출력만) | ✅ 모델 `.zip` + CSV + PNG + TensorBoard | ✅ 동일 + 에피소드 기록(`results/records/`) |
+| **헤드리스 실행** | 불가 (디스플레이 필요) | 불가 | 가능 | 가능 (기록까지. 재생 뷰어만 디스플레이 필요) |
 | **실행 위치** | `examples/` 안에서 | `examples/` 안에서 (**필수**) | 저장소 **루트**에서 | 저장소 **루트**에서 |
-| **실행 검증** | ✅ 통과 | ✅ 4종 전부 통과 | ✅ 학습·평가·시각화 통과 | ✅ 단위테스트 44개 + 스모크 통과 |
+| **실행 검증** | ✅ 통과 | ✅ 4종 전부 통과 | ✅ 학습·평가·시각화 통과 | ✅ 단위테스트 179개 + 실측 검증 통과 |
 
 > **핵심 주의 5가지**
 > 1. ①과 ②는 **한 세트**다. ②가 `from gridworld_env_demo import Env`로 ①을 가져다 쓴다.
 > 2. ②는 **학습된 모델을 저장하지 않는다.** 프로세스가 끝나면 가중치가 사라진다. → [4.5절](#45-학습-결과-저장하기-코드-추가-필요) 참조
 > 3. ③은 GUI가 없고, 게다가 `train.py`/`evaluate.py`가 **`render()`를 한 번도 호출하지 않는다.** 눈으로 보려면 [watch_policy.py](../watch_policy.py)를 쓴다. → [5.4절](#54-항적-시각화--watch_policypy) 참조
 > 4. ②의 평가 지표는 **ε-greedy 탐색이 켜진 채로 측정된다.** 논문·보고서에 그대로 인용하면 안 된다. → [4.4절](#44-터미널-출력) 참조
-> 5. ④(ASVOceanEnv)는 이산 행동공간 알고리즘(DQN)과 호환되지 않는다. `train.py`가 이를 감지해 명확한 에러로 막아준다. → [6장](#6-코드-4-asvoceanenv--기후해양-결합-연속제어-시뮬레이터) 참조
+> 5. ④(ASVOceanEnv)는 본래 연속 행동공간이라 DQN·SARSA를 바로 쓸 수 없다. `env.discretize`
+>    설정으로 이산화 래퍼(러더 7단계 × 스로틀 3단계 = 21개 행동)를 씌우면 사용 가능하며,
+>    래퍼 없이 시도하면 `train.py`가 명확한 에러로 막아준다. → [6장](#6-코드-4-asvoceanenv--기후해양-결합-연속제어-시뮬레이터) 참조
 
 ---
 
@@ -52,7 +55,7 @@
 
 ### ✅ 이미 구성되어 있음
 
-이 저장소에는 두 환경이 **venv로 생성되어 있고, 아래 [부록](#부록--실행-검증-기록)의 검증을
+이 저장소에는 두 환경이 **venv로 생성되어 있고, 아래 [부록](#부록-a--실행-검증-기록)의 검증을
 모두 통과**했다. 그대로 쓰면 된다. (둘 다 `.gitignore` 처리되어 저장소에는 올라가지 않는다.)
 
 | 환경 | 경로 | 용도 |
@@ -120,7 +123,7 @@ py -3.11 -m venv .venv-examples
 |---|---|
 | `tensorflow==2.15.1` | ② 에이전트 전체 (`QNet`, `ActorCritic`, 학습 루프). Keras 2 API 사용 |
 | `numpy<2` | TF 2.15가 NumPy 2.x와 호환되지 않음 (1.26.4로 해결됨) |
-| `pillow` | ①의 `from PIL import ImageTk, Image` — **import 시점에 즉시 필요**하다. 실제로 이미지를 쓰진 않지만([code-analysis.md C-8](code-analysis.md#c-계통-b-examples)) 없으면 `ImportError`로 실행 자체가 안 된다 |
+| `pillow` | ①의 `from PIL import ImageTk, Image` — **import 시점에 즉시 필요**하다. 실제로 이미지를 쓰진 않지만 없으면 `ImportError`로 실행 자체가 안 된다 |
 | `tkinter` | ①의 GUI. python.org 3.11 설치본에 포함되어 있다(8.6 확인) |
 
 **tkinter 확인:**
@@ -268,8 +271,7 @@ cd examples          # ★ 반드시 examples/ 안에서. from gridworld_env_dem
 | `ppo` | 엔트로피 보너스 **0.0** (꺼져 있음) | — | **200 이상** |
 
 `sarsa`와 `ppo`는 구조적으로 느리다 — SARSA는 **매 스텝** TF 그래프를 호출해 샘플 1개로 갱신하고,
-PPO는 `update()` 안에서 `tf.function`을 매번 새로 정의해 그래프 리트레이싱이 반복된다
-([code-analysis.md C-5](code-analysis.md#c-계통-b-examples)). 처음에는 `--agent dqn --difficulty easy`로 시작하는 것을 권한다.
+PPO는 `update()` 안에서 `tf.function`을 매번 새로 정의해 그래프 리트레이싱이 반복된다. 처음에는 `--agent dqn --difficulty easy`로 시작하는 것을 권한다.
 
 ### 4.3 GUI 동작 — 학습 중에도 창이 뜬다
 
@@ -306,7 +308,7 @@ avg_return=45.20 success_rate=60.00% avg_collisions=1.40 collision_rate=40.00%
 
 > 🚨 **이 지표들을 그대로 인용하면 안 된다.** 평가 단계에서 학습 때 쓰던 `select_action`을
 > 그대로 사용하므로 **ε-greedy 무작위 탐색이 꺼지지 않는다**
-> ([code-analysis.md C-12](code-analysis.md#c-계통-b-examples), 실측 확인).
+> (실측 확인).
 > 2 에피소드 학습 직후 DQN의 ε는 **0.929**로, 같은 상태에서 행동이 거의 균등 분포(88/73/70/69)로
 > 나왔다. 즉 측정된 것은 학습된 정책이 아니라 "거의 무작위 정책"이다.
 > 실제로 검증 실행에서 DQN이 `success_rate=100%`와 `avg_collisions=37`을 동시에 보고했는데,
@@ -314,7 +316,7 @@ avg_return=45.20 success_rate=60.00% avg_collisions=1.40 collision_rate=40.00%
 > 의미 있는 수치가 나온다.
 >
 > `return` 값끼리 비교할 때도 주의: 충돌 페널티가 에피소드 진행에 따라 최대 3배까지 커지는
-> 스케줄이 걸려 있어([code-analysis.md C-11](code-analysis.md#c-계통-b-examples)), 초반 에피소드와
+> 스케줄이 걸려 있어, 초반 에피소드와
 > 후반 에피소드의 리턴을 같은 잣대로 비교할 수 없다.
 
 ### 4.5 학습 결과 저장하기 (코드 추가 필요)
@@ -395,8 +397,7 @@ Gymnasium 표준 환경 + Stable-Baselines3. **GUI가 없는 대신** 설정 파
 > ModuleNotFoundError: No module named 'src'
 > ```
 >
-> 저장소 루트가 `sys.path`에 들어가지 않기 때문이다
-> ([code-analysis.md B-2](code-analysis.md#b-학습평가-파이프라인)).
+> 저장소 루트가 `sys.path`에 들어가지 않기 때문이다.
 > `-m` 형태를 쓰거나 `$env:PYTHONPATH = "."`를 설정해야 한다. 같은 문제가
 > `src/evaluate.py`와 `notebooks/run_colab.ipynb`에도 그대로 있다.
 
@@ -517,10 +518,35 @@ y축은 위로 증가하도록 뒤집어 출력되므로 해도(海圖) 감각�
 갖는다. 기후(에피소드 단위 통계적 레짐: 평온/보통/폭풍)가 해양(에피소드 중 서서히 변하는
 순간 필드: 해류·바람·파고)의 하이퍼파라미터를 정하는 2계층 구조다.
 
-> 📘 **전용 기술 문서: [ocean-simulator.md](ocean-simulator.md)** — 물리 모델·MDP 명세·
+> 📘 **전용 기술 문서: [simulator.md](simulator.md)** — 물리 모델·MDP 명세·
 > YAML 전체 레퍼런스·보상 튜닝 가이드, 그리고 구현 검토 결과(수정된 문제 3건과 알려진
 > 한계 12건)를 담고 있다. 이 절은 실행 절차만 다룬다. 설계 경위는
-> [code-analysis.md 9장](code-analysis.md#9-asvoceanenv-설계-기록-기후해양-결합-연속제어-환경) 참고.
+> [simulator.md 9장](simulator.md#4-설계-결정) 참고.
+
+### 지원 알고리즘과 설정 파일
+
+| 설정 파일 | 알고리즘 | 행동 | 비고 |
+|---|---|---|---|
+| `sac_ocean_calm.yaml` | SAC | 연속 | 기본·권장 |
+| `ppo_ocean_calm.yaml` | PPO | 연속 | 대조군 |
+| `ppo_ocean_calm_discrete.yaml` | PPO | 이산 21 | **대조군 — 행동 표현 효과 분리용** |
+| `dqn_ocean_calm.yaml` | DQN | 이산 21 | 이산화 래퍼 필요 |
+| `sarsa_ocean_calm.yaml` | Expected SARSA | 이산 21 | 이산화 래퍼 필요 |
+
+5개 설정의 `env` 블록은 `discretize` 유무를 빼면 **완전히 동일**하다(테스트로 강제).
+`dqn`/`sarsa`는 하이퍼파라미터까지 같아 **`algo` 한 줄만 다르다.**
+
+```powershell
+# 이산 제어 (가치기반)
+.\.venv\Scripts\python.exe -m src.train    --config configs/sarsa_ocean_calm.yaml
+.\.venv\Scripts\python.exe -m src.evaluate --config configs/sarsa_ocean_calm.yaml
+
+# 5개를 모두 돌리면 results/metrics.csv에 나란히 누적되어 바로 비교할 수 있다
+```
+
+> ⚠️ 가치기반(`dqn`/`sarsa`)을 `discretize` 없이 쓰면 `train.py`가 시작 전에 차단하고
+> 해결 방법을 알려준다. 배경과 설계 근거는
+> [simulator.md 7.1~7.2절](simulator.md#71-이산-행동-옵션--envdiscretize) 참고.
 
 **③과 마찬가지로 GUI가 없다** — `train.py`/`evaluate.py`는 `render()`를 호출하지 않는다.
 대신 matplotlib 기반 렌더러가 있어([src/envs/ocean/renderer.py](../src/envs/ocean/renderer.py)),
@@ -599,7 +625,56 @@ ppo 또는 sac을 사용하세요.
 타선박(●, 헤딩 화살표), 목표(★), ASV(●, 빨간 헤딩 화살표)가 모두 올바르게 표시됨을
 실제 실행으로 확인했다.
 
-### 6.5 관측·행동·보상 요약
+### 6.5 GUI 재생 뷰어 — `watch_gui.py`
+
+`watch_ocean_policy.py`는 한 번 흘려보내면 끝이라 **실패한 에피소드를 되감을 수 없다.**
+[watch_gui.py](../watch_gui.py)는 정책을 먼저 굴려 기록해 두고(`results/records/`)
+그 기록을 재생하는 Tkinter 창을 띄운다. 신규 의존성은 없다(tkinter는 표준 라이브러리).
+
+```powershell
+# 기록이 없으면 만들고 GUI를 연다
+.\.venv\Scripts\python.exe watch_gui.py --config configs/a2c_ocean_calm_600k.yaml --train-seed 0
+
+# 이미 만들어 둔 기록만 열기
+.\.venv\Scripts\python.exe watch_gui.py --records results/records/a2c_ocean_calm_600k_s0
+
+# 600k 학습의 300k 체크포인트 정책 보기
+.\.venv\Scripts\python.exe watch_gui.py --config configs/sarsa_ocean_calm_600k.yaml --train-seed 1 --at-step 300000
+```
+
+| 옵션 | 기본값 | 설명 |
+|---|---|---|
+| `--config` | — | YAML 설정 (`--records`와 둘 중 하나 필수) |
+| `--records` | — | 기록 폴더를 바로 연다 |
+| `--train-seed` | 설정의 `seed` | 학습에 쓴 시드 (모델 경로의 `_s{seed}` 해석) |
+| `--at-step` | 없음 | 체크포인트 정책 재생 |
+| `--episodes` | `10` | 기록할 에피소드 수 |
+| `--rerecord` | 꺼짐 | 기록이 있어도 다시 만든다 |
+| `--no-gui` | 꺼짐 | 기록만 하고 창은 띄우지 않는다 |
+
+**조작:** `Space` 재생/정지 · `←` `→` 한 프레임씩 · 하단 슬라이더로 임의 지점 이동 ·
+"실패한 것만" 체크박스로 시간초과·좌초·충돌 에피소드만 추림.
+
+**화면** (실제 출력 — SARSA 시드 1의 시간초과 에피소드):
+
+![재생 뷰어 지도](images/figG1_replay_map.png)
+
+목표(★)까지 가지 못하고 중간에 멈춘 항적이 그대로 보인다. 우측 패널에는 속도·러더·스로틀·
+안전여유와 보상 5항목(`shaping`/`cpa`/`seakeeping`/`fuel`/`terminal`)이 프레임마다 표시된다.
+
+**실측 성능** (1800스텝 에피소드, Ryzen 7 5800X3D):
+
+| 항목 | 값 |
+|---|---|
+| 기록 파일 크기 | 평균 163 KB (8개 = 1.3 MB) |
+| 로딩 | 4 ms |
+| 프레임 갱신 | 0.18 ms (순차) / 0.28 ms (임의 점프) |
+| 재생 속도 | 1배속 15 fps · 4배속 59 fps |
+
+해양 필드가 60초마다만 갱신되므로 1800스텝에 필드 스냅샷이 30장뿐이다 — 기록이 가볍고
+스크럽이 즉각 반응하는 이유다.
+
+### 6.6 관측·행동·보상 요약
 
 | 구분 | 내용 |
 |---|---|
@@ -610,9 +685,9 @@ ppo 또는 sac을 사용하세요.
 
 `info` 딕셔너리는 `ASVGridEnv`와 키를 맞췄다(`reached_goal`, `collision`, `min_obstacle_distance`)
 — 그래서 `evaluate.py`가 두 환경 모두에서 그대로 동작한다. 좌초는 `grounded` 키로 별도 확인
-가능하며 `collision`에도 OR로 합산되어 있다(집계 단순화, [code-analysis.md](code-analysis.md#9-asvoceanenv-설계-기록-기후해양-결합-연속제어-환경) 참고).
+가능하며 `collision`에도 OR로 합산되어 있다(집계 단순화, [simulator.md](simulator.md#4-설계-결정) 참고).
 
-### 6.6 단위테스트
+### 6.7 단위테스트
 
 물리 엔진(필드 생성기·선박 동역학·보상 함수)은 Gymnasium 없이 순수 numpy로 동작하므로
 독립적으로 테스트할 수 있다.
@@ -627,7 +702,7 @@ ppo 또는 sac을 사용하세요.
 > 검증 가능한 케이스(직접 접근·평행 이동)로 확인, `gymnasium.utils.env_checker.check_env`
 > 통과, 동일 seed로 `reset()` 두 번 시 궤적 완전 재현(오프라인 재현성)까지 포함한다.
 
-### 6.7 설정 커스터마이징
+### 6.8 설정 커스터마이징
 
 `configs/sac_ocean_calm.yaml`의 `climate.mode`를 `random`으로 바꾸면 매 에피소드 레짐이
 무작위로 바뀐다(기본 균등 분포, `climate.weights`로 조정 가능). `fixed_regime`을 `storm`으로
@@ -700,7 +775,7 @@ env:
 - `executorMapByGlob` — `*_demo.py`는 `.venv-examples`, 그 외는 `.venv`
 
 > ⚠️ **`src/train.py`와 `src/evaluate.py`는 ▶ 버튼으로 실행할 수 없다.**
-> `-m` 모듈 형태와 `--config` 인자가 필요하기 때문이다([code-analysis.md B-2](code-analysis.md#b-학습평가-파이프라인)).
+> `-m` 모듈 형태와 `--config` 인자가 필요하기 때문이다.
 > 이 둘은 F5 구성이나 태스크를 써야 한다.
 
 ### 7.3 9009 오류의 정체
@@ -824,7 +899,9 @@ cd ..                                       # 저장소 루트로
 
 ---
 
-## 부록 — 실행 검증 기록
+---
+
+## 부록 A — 실행 검증 기록
 
 ### 1차: 팀 코드 3종 (2026-07-26)
 
@@ -841,10 +918,9 @@ cd ..                                       # 저장소 루트로
 | 7 | ① 환경 로직 | easy/medium/hard 각 1 에피소드(80스텝) | ✅ 장애물 수가 프리셋과 일치 (10/4, 15/6, 20/8), 충돌 카운트 동작 |
 | 8 | ① GUI 단독 실행 | `python gridworld_env_demo.py` | ✅ Tk 창 20초간 안정적으로 유지 (에피소드 미완료로 stdout은 비어 있음) |
 | 9 | ② 에이전트 4종 | `--difficulty easy --episodes 2 --eval-episodes 1` | ✅ `dqn` 62s / `sarsa` 74s / `a2c` 48s / `ppo` 49s, **모두 exit 0** |
-| 10 | ② 평가 정책 점검 | 같은 상태 300회 질의 | ⚠️ DQN ε=0.929로 행동 균등 분포, `total_steps` 1200→1500 오염 ([C-12](code-analysis.md#c-계통-b-examples)) |
+| 10 | ② 평가 정책 점검 | 같은 상태 300회 질의 | ⚠️ DQN ε=0.929로 행동 균등 분포, `total_steps` 1200→1500 오염 (C-12) |
 
-**검증 중 새로 발견한 문제**: 위 10번 — ②의 평가가 탐욕 정책이 아니라 탐색 정책을 측정한다
-([code-analysis.md C-12](code-analysis.md#c-계통-b-examples)). 코드 리뷰만으로는 놓치기 쉬운
+**검증 중 새로 발견한 문제**: 위 10번 — ②의 평가가 탐욕 정책이 아니라 탐색 정책을 측정한다. 코드 리뷰만으로는 놓치기 쉬운
 항목이며, 보고된 `success_rate`/`collision_rate`의 의미를 근본적으로 바꾼다.
 
 ### 2차: ASVOceanEnv 신규 구현 (2026-08-03)
@@ -869,6 +945,437 @@ cd ..                                       # 저장소 루트로
 
 ---
 
+---
+
+## 부록 B — 저장소 코드 계통 분석
+
+> 위 3~6장이 "어떻게 돌리는가"라면, 이 부록은 "무엇을 돌리고 있는가"다.
+> 저장소에는 세대가 다른 코드가 공존한다.
+
+### 2. 저장소 구조와 두 개의 코드 계통
+
+```
+rl-asv-collision-avoidance/
+├── README.md                     # 프로젝트 개요·사용법
+├── requirements.txt              # 계통 A 의존성 (pip)
+├── environment.yml               # 계통 A 의존성 (conda, env name: rl-asv)
+├── LICENSE
+│
+├── configs/                      # 실험 설정 (YAML)
+│   ├── dqn_easy.yaml             #   DQN / 10x10 / 장애물 3개
+│   └── ppo_medium.yaml           #   PPO / 16x16 / 장애물 7개
+│
+├── src/                          # ── 계통 A ──
+│   ├── __init__.py               #   (비어 있음)
+│   ├── envs/
+│   │   ├── __init__.py           #   Gymnasium 레지스트리에 "ASVGrid-v0" 등록
+│   │   └── asv_grid_env.py       #   ASVGridEnv 본체
+│   ├── train.py                  #   YAML → SB3 학습
+│   ├── evaluate.py               #   정책 롤아웃 → 지표 CSV + 막대그래프
+│   └── utils.py                  #   설정 로딩 / 시드 / 환경 팩토리
+│
+├── examples/                     # ── 계통 B ──
+│   ├── gridworld_env_demo.py     #   김은서팀: Tkinter 20x20 환경
+│   └── rl_agents_demo.py         #   손선아팀: SARSA/DQN/A2C/PPO 구현
+│
+├── notebooks/
+│   └── run_colab.ipynb           # Colab에서 계통 A를 돌리는 노트북
+│
+├── results/
+│   ├── metrics.csv               # 평가 지표 누적
+│   ├── logs/                     # 학습곡선(monitor.csv) + TensorBoard
+│   ├── models/                   # 학습된 정책 .zip
+│   └── records/                  # GUI 재생용 에피소드 기록
+│
+└── docs/
+    ├── getting-started.md        # (이 문서) 실행 안내
+    ├── simulator.md              # 시뮬레이터 제작기·기술 명세
+    ├── experiments.md            # 평가 프로토콜·실험 결과
+    └── images/                   # 문서 그림 (make_figures.py로 재생성)
+```
+
+`.gitignore`는 `results/models/`, `results/logs/`, `*.zip`, `*.pt` 등 학습 산출물을 추적에서
+제외한다. 즉 **저장소에는 학습된 모델 가중치가 포함되어 있지 않다.**
+
+---
+
+### 3.1 환경: `ASVGridEnv`
+
+[src/envs/asv_grid_env.py](../src/envs/asv_grid_env.py) — Gymnasium `gym.Env` 인터페이스를
+따르는 정사각 그리드월드.
+
+#### 생성 파라미터
+
+| 파라미터 | 기본값 | 설명 |
+|---|---|---|
+| `grid_size` | 12 | 한 변의 셀 수 (정사각) |
+| `n_static_obstacles` | 4 | 정적 장애물(암초·부표 등) 개수 |
+| `n_dynamic_obstacles` | 3 | 동적 장애물(타 선박) 개수. 매 스텝 무작위 이동 |
+| `safety_radius` | 1 | 체비셰프 거리 기준 안전반경. 이 이내 접근 시 근접 페널티 |
+| `max_steps` | 200 | 에피소드 최대 스텝 (초과 시 `truncated`) |
+| `render_mode` | `None` | `"human"`(stdout 출력) / `"ansi"`(문자열 반환) |
+
+#### 행동 공간 — `Discrete(5)`
+
+`_ACTION_DELTAS` ([asv_grid_env.py:11-20](../src/envs/asv_grid_env.py#L11-L20))는 `(dx, dy)` 순서다.
+
+| index | delta | 의미 |
+|---|---|---|
+| 0 | `(0, 0)` | 정지 (침로 유지) |
+| 1 | `(0, +1)` | 상 |
+| 2 | `(0, -1)` | 하 |
+| 3 | `(-1, 0)` | 좌 |
+| 4 | `(+1, 0)` | 우 |
+
+이동 후 `np.clip`으로 그리드 경계에 고정된다 — 즉 **벽을 넘어가려는 행동은 실패가 아니라
+제자리 유지**로 처리되며 별도 페널티가 없다.
+
+#### 관측 공간 — `Box(0.0, 1.0, shape=(4 + 2N,))`, `N = n_static + n_dynamic`
+
+`_get_obs()` ([asv_grid_env.py:176-180](../src/envs/asv_grid_env.py#L176-L180))는 모든 좌표를
+평탄화한 뒤 `grid_size - 1`로 나눠 `[0, 1]`로 정규화한다.
+
+```
+[ agent_x, agent_y, goal_x, goal_y,
+  static_0_x, static_0_y, ..., static_{S-1}_y,
+  dynamic_0_x, dynamic_0_y, ..., dynamic_{D-1}_y ]
+```
+
+설계상 특징:
+
+- **절대 좌표**를 그대로 넣는다. 상대 위치(에이전트→목표, 에이전트→장애물)나 장애물의 속도/침로는
+  관측에 포함되지 않는다. 동적 장애물의 진행 방향은 단일 프레임에서 관측 불가능(부분 관측).
+- 장애물 순서가 **정적 → 동적 고정 순서**이므로 인덱스마다 의미가 일관된다. 다만 장애물 개수가
+  바뀌면 관측 차원이 바뀌어 정책 재사용이 불가능하다.
+- 관측 차원 예: `dqn_easy`는 `4 + 2×3 = 10`, `ppo_medium`은 `4 + 2×7 = 18`.
+
+#### 보상 설계 — `step()` ([asv_grid_env.py:108-114](../src/envs/asv_grid_env.py#L108-L114))
+
+| 항목 | 값 | 조건 |
+|---|---|---|
+| 이동 비용 | `-0.01` | 매 스텝 무조건 |
+| 근접 페널티 | `-0.5` | `min_obstacle_distance <= safety_radius` 이고 충돌은 아닐 때 |
+| 충돌 | `-10.0` | 장애물 셀과 좌표 일치 |
+| 목표 도달 | `+10.0` | 목표 셀과 좌표 일치 |
+
+거리는 **체비셰프 거리**(`np.max(np.abs(...))`)를 쓴다 — 대각선 인접도 거리 1로 취급하므로
+`safety_radius=1`이면 8방향 인접 셀 전부가 근접 페널티 대상이다.
+
+종료 조건:
+- `terminated = collided or reached_goal` (MDP상 진짜 종결)
+- `truncated = step_count >= max_steps` (시간 초과)
+
+#### 한 스텝의 실행 순서
+
+```
+step_count += 1
+  → 에이전트 이동 (clip)
+  → 동적 장애물 이동 (각자 5개 delta 중 균등 무작위 선택, clip)
+  → 충돌 판정 / 목표 도달 판정 / 근접 판정
+  → 보상 합산 → (obs, reward, terminated, truncated, info)
+```
+
+에이전트가 먼저 움직이고 장애물이 나중에 움직이므로, **장애물이 에이전트 셀로 들어오는 경우도
+충돌로 잡힌다**(정박 중 피추돌 상황 표현). 반대로 서로 위치를 맞바꾸는 경우는 잡히지 않는다 (참조).
+
+#### `info` 딕셔너리
+
+`_get_info()`가 매 스텝 제공: `agent_pos`, `goal_pos`, `min_obstacle_distance`, `step_count`.
+`step()`에서 여기에 `collision`, `reached_goal` 두 키를 추가한다 — `evaluate.py`가 성공률/충돌률
+집계에 이 두 키를 사용한다.
+
+#### `reset()`
+
+`_sample_free_cell()`로 **에이전트 → 목표 → 정적 장애물 → 동적 장애물** 순서로 중복 없이 배치한다
+(rejection sampling). 배치 이후 동적 장애물은 서로 겹치거나 정적 장애물·목표 위로 이동할 수 있다.
+
+`seed`가 주어지면 내부 `self._rng`를 새로 만든다. `super().reset(seed=seed)`도 호출하지만
+Gymnasium이 제공하는 `self.np_random`은 실제로 사용되지 않고 **자체 `_rng`만 쓴다.**
+
+#### `render()`
+
+ASCII 렌더링. `.`=빈 셀, `#`=정적 장애물, `o`=동적 장애물, `G`=목표, `A`=에이전트.
+`grid[::-1]`로 행을 뒤집어 y축이 위로 증가하도록 출력한다(해도 관례와 일치).
+
+#### 환경 등록
+
+[src/envs/\_\_init\_\_.py](../src/envs/__init__.py)가 `ASVGrid-v0` ID로 Gymnasium 레지스트리에
+등록하지만, 현재 파이프라인은 `gym.make()`를 쓰지 않고 `make_env()`가 클래스를 직접 생성한다.
+등록은 외부 코드(노트북 등)에서의 편의용이다.
+
+### 4. 계통 B — `examples/` : 과거 팀 결과보고서 코드
+
+커밋 `8b866f6`의 메시지가 출처를 명시한다: `gridworld_env_demo.py`는 **김은서팀**,
+`rl_agents_demo.py`는 **손선아팀**의 결과보고서 코드다. 두 파일은 함께 동작하도록 짝지어져 있다
+(`rl_agents_demo.py`가 `gridworld_env_demo.py`의 `Env`를 import).
+
+#### 4.1 `gridworld_env_demo.py` (김은서팀) — Tkinter 그리드월드
+
+[examples/gridworld_env_demo.py](../examples/gridworld_env_demo.py) — `tk.Tk`를 상속한 `Env` 클래스.
+**GUI 창 자체가 곧 환경**이며, Gymnasium 인터페이스가 아니라 자체 규약을 쓴다.
+
+##### 기본 사양
+
+| 항목 | 값 |
+|---|---|
+| 그리드 | 20 × 20 (`WIDTH`, `HEIGHT`), 셀 크기 `UNIT` 30px |
+| 시작 / 목표 | 고정: `(0, 0)` → `(19, 19)` |
+| 상태 | `[grid_x, grid_y]` — 2차원 리스트 |
+| 행동 | 4개 (`u`, `d`, `l`, `r`) — 정지 없음 |
+| `step()` 반환 | `(next_state, reward, done)` **3-tuple** (`info` 없음, `truncated` 없음) |
+| 에피소드 상한 | `max_episode_steps=600` |
+
+##### 난이도 프리셋 `DIFF_PRESETS`
+
+| | easy | medium | hard |
+|---|---|---|---|
+| 고정 장애물 | 10 | 15 | 20 |
+| 이동 장애물 | 4 | 6 | 8 |
+| `obstacle_tick` (이동 주기) | 4스텝마다 | 2스텝마다 | 매 스텝 |
+| step / fixed / moving 페널티 | -1 / -30 / -50 | 동일 | 동일 |
+| `seed_policy` | `ep` | `ep` | `ep` |
+
+`obstacle_tick`이 작을수록 장애물이 자주 움직여 난이도가 올라간다. 기본 생성자는
+`difficulty="hard"`다 ([gridworld_env_demo.py:44](../examples/gridworld_env_demo.py#L44)).
+
+##### 계통 A에는 없는 세 가지 설계 요소
+
+**① 포텐셜 기반 보상 셰이핑 (potential-based reward shaping)**
+
+```python
+_dist_to_goal(x, y) = |19 - x| + |19 - y|          # 맨해튼 거리
+_phi(x, y)          = -SHAPING_ALPHA * dist        # SHAPING_ALPHA = 1.0
+shaping             = GAMMA * φ(s') - φ(s)         # GAMMA = 0.99
+reward             += shaping
+```
+
+Ng et al.(1999)의 potential-based shaping 형태로, 이론적으로 최적 정책을 바꾸지 않으면서 목표
+방향 진행에 조밀한(dense) 학습 신호를 준다. 20×20에 희소 보상만 있으면 탐색이 사실상 불가능하므로
+이 항이 학습 성립의 핵심이다.
+
+**② 에피소드 진행에 따른 페널티 증가 스케줄 `_penalty_mult()`**
+
+```python
+penalty_schedule = {"kind": "linear", "k": 0.02, "max_mult": 3.0,
+                    "base": 1.0, "gamma": 1.02}
+
+linear : mult = 1.0 + 0.02 * (episode - 1)
+exp    : mult = base * (1.02 ** (episode - 1))
+공통     mult = min(mult, max_mult=3.0)
+```
+
+학습 초반에는 충돌 페널티를 약하게 주어 탐색을 허용하고, 후반으로 갈수록 최대 3배까지 강화하는
+일종의 **커리큘럼**이다. 대신 보상 함수가 시간에 따라 변하므로 MDP가 비정상(non-stationary)이 된다.
+
+**③ 리셋 시 장애물 재배치 정책 `seed_policy`**
+
+| 값 | 동작 |
+|---|---|
+| `"ep"` | 매 에피소드 장애물을 **완전히 새로 배치** (모든 프리셋의 기본값) — 일반화를 강제 |
+| `"fixed"` | 초기 배치 상태로 복원 (같은 지도 반복) |
+| `"slow"` | 5 에피소드마다 재배치, 그 사이에는 방향만 랜덤화 |
+| 기타 | 위치 유지, 방향/속도만 랜덤화 |
+
+##### 이동 장애물 로직 `_move_obstacles()`
+
+`step_counter % obstacle_tick != 0`이면 해당 스텝은 건너뛴다. 이동 시:
+
+1. 현재 방향으로 1칸 시도
+2. **벽 충돌 / 고정 장애물 충돌 / 세이프존 진입**이면 반대 방향 `(d + 2) % 4`로 뒤집고 재시도
+3. 그래도 못 움직이면 방향만 무작위로 바꾸고 이번 스텝은 정지
+
+세이프존은 시작점 주변 `(x<3 and y<3)`과 목표점 주변 `(x>16 and y>16)`으로, **장애물이 시작·목표
+지점을 봉쇄하지 못하게 하는 안전장치**다.
+
+방향 상수는 `_move_obstacles` 기준 `0:상, 1:좌, 2:하, 3:우`이며, 이 배치에서 `(d+2)%4`가 정확히
+반대 방향(상↔하, 좌↔우)이 된다. 다만 초기화 지점의 주석
+([gridworld_env_demo.py:177](../examples/gridworld_env_demo.py#L177))은 `0:상, 1:하, 2:좌, 3:우`로
+적혀 있어 **주석이 실제 매핑과 불일치**한다(동작에는 영향 없음).
+
+##### 충돌 처리
+
+충돌하면 **에이전트는 이동하지 않고 제자리에 머무르며**(벽처럼 취급) `collision_count`가 증가하고
+페널티를 받는다. 계통 A처럼 에피소드가 종료되지는 않는다 — 즉 한 에피소드 안에서 여러 번 충돌할 수 있고,
+`evaluate_policy()`가 "평균 충돌 횟수"와 "충돌 발생 에피소드 비율"을 따로 집계하는 이유가 여기에 있다.
+
+##### 렌더링
+
+`render()`가 `time.sleep(self.render_speed)` 후 `self.update()`를 호출한다. 학습 루프에서
+`render_speed = 0.0`으로 낮춰 속도를 확보하지만, **Tkinter 이벤트 루프 갱신 자체는 스텝마다
+발생**하므로 GUI 없는 순수 계산 대비 오버헤드가 크고 헤드리스 환경에서는 실행 불가다.
+
+#### 4.2 `rl_agents_demo.py` (손선아팀) — TensorFlow 에이전트 4종
+
+[examples/rl_agents_demo.py](../examples/rl_agents_demo.py) — 512줄 단일 파일에 신경망 2종,
+에이전트 4종, 학습 루프 4종, 평가 함수, CLI가 모두 들어 있다.
+
+##### 공용 신경망
+
+| 클래스 | 구조 | 용도 |
+|---|---|---|
+| `QNet` | `Dense(256, relu) → Dense(128, relu) → Dense(action_size)` | SARSA, DQN의 Q 함수 |
+| `ActorCritic` | `Dense(256, relu) → Dense(128, relu) → {policy logits, value scalar}` | A2C, PPO (몸통 공유) |
+
+두 네트워크 모두 Adam(`clipnorm=5.0`)으로 학습하며, 생성 시 더미 입력을 흘려 가중치를 미리 빌드한다.
+
+##### 에이전트 4종
+
+**`AgentSARSA`** — Deep SARSA (on-policy TD)
+- 타깃: `r + γ·Q(s', a')`, 여기서 `a'`는 **실제 다음에 취한 행동** (max가 아님)
+- 손실: Huber(δ=1.0), 리플레이 버퍼 없이 **매 스텝 샘플 1개로 즉시 갱신**
+- ε 감소: **코사인 스케줄** — `1.0 → 0.10`을 40 에피소드에 걸쳐
+  ([rl_agents_demo.py:109-113](../examples/rl_agents_demo.py#L109-L113))
+- `input_signature`를 명시한 `tf.function`으로 리트레이싱 억제
+
+**`AgentDQN`** — Double DQN + Replay + Target Network
+- `ReplayBuffer`: `deque(maxlen=100_000)`, 균등 샘플링(`replace=False`), 배치 64
+- **Double DQN**: 온라인 네트워크로 argmax를 고르고, 타깃 네트워크로 그 행동의 값을 평가
+  (`double=False`면 일반 DQN의 `max`) ([rl_agents_demo.py:184-190](../examples/rl_agents_demo.py#L184-L190))
+- 타깃 동기화: `total_steps % 500 == 0`
+- ε 감소: **선형** — `1.0 → 0.05`를 20,000 **스텝**에 걸쳐 (에피소드 단위가 아님)
+
+**`AgentA2C`** — Advantage Actor-Critic
+- 에피소드 전체를 모은 뒤 1회 갱신 (Monte-Carlo 리턴 + 마지막 상태 값으로 부트스트랩)
+- 손실 `= policy_loss + 0.5·value_loss - 0.01·entropy`
+- 어드밴티지에 `stop_gradient`를 걸어 정책 손실이 가치망으로 역전파되지 않게 함
+
+**`AgentPPO`** — PPO-Clip
+- **GAE(λ=0.95)** 어드밴티지, 배치 단위 정규화 (`(adv - mean) / (std + 1e-8)`)
+- 클리핑 비율 0.2, 에폭 4회, 미니배치 256
+- `entropy_coef` 기본값이 **0.0** — A2C(0.01)와 달리 엔트로피 보너스가 꺼져 있다
+- `value_coef` 0.5
+
+##### 상태 표현 — 가장 중요한 한계
+
+```python
+STATE_SIZE = 2   # Env의 상태는 [grid_x, grid_y]
+```
+
+네 에이전트 모두 **자기 좌표 2개만** 입력으로 받는다. 장애물 위치는 관측에 전혀 포함되지 않는다.
+게다가 기본 `seed_policy="ep"`는 매 에피소드 장애물을 새로 배치하므로, **같은 상태 `(x, y)`가
+에피소드마다 완전히 다른 위험도를 갖는다**(state aliasing). 학습되는 것은 사실상
+"장애물 분포에 대해 평균적으로 안전한 목표 지향 경로"이며, 이는 진정한 의미의 반응형 충돌회피가 아니다.
+좌표 정규화(`/19`)도 없어 입력 스케일이 0~19다.
+
+계통 A의 `ASVGridEnv`가 장애물 좌표를 관측에 포함시킨 것은 이 한계를 겨냥한 개선으로 보인다.
+
+##### 평가 `evaluate_policy()`
+
+`Env.step()`이 `info`를 반환하지 않으므로 우회 방식으로 지표를 만든다
+([rl_agents_demo.py:355-388](../examples/rl_agents_demo.py#L355-L388)):
+
+- **목표 도달** = 최종 좌표가 `(WIDTH-1, HEIGHT-1)`인지 직접 비교
+- **충돌 횟수** = `env.collision_count`의 에피소드 전후 차분
+
+반환 지표: `avg_return`, `success_rate`, `avg_collisions`(에피소드당 평균 충돌 횟수),
+`collision_rate`(1회 이상 충돌한 에피소드 비율).
+
+##### CLI
+
+```bash
+python rl_agents_demo.py --agent {sarsa,dqn,a2c,ppo} \
+                         --difficulty {easy,medium,hard} \
+                         --episodes 50 --eval-episodes 5
+```
+
+`_TRAINERS` 딕셔너리가 `(에이전트 클래스, 학습 함수, 행동선택 어댑터)` 3-튜플을 매핑한다. PPO만
+`select_action`이 3-tuple을 반환하므로 람다로 첫 원소만 뽑아 인터페이스를 맞춘다
+([rl_agents_demo.py:469-474](../examples/rl_agents_demo.py#L469-L474)).
+
+`main()`은 학습 중 `render_speed=0.0`, 평가 중 `0.05`로 바꿔 결과를 눈으로 확인할 수 있게 하고,
+`try/except/finally`로 예외 발생 여부와 무관하게 `env.destroy()`를 보장한다.
+
+---
+
+### 5. 두 계통 비교표
+
+| 항목 | 계통 A (`src/`) | 계통 B (`examples/`) |
+|---|---|---|
+| 프레임워크 | Gymnasium + Stable-Baselines3 (PyTorch) | 자체 구현 (TensorFlow/Keras) |
+| 환경 인터페이스 | 표준 `gym.Env`, 5-tuple `step()` | 자체 규약, 3-tuple `step()` |
+| 그리드 | 설정 가능 (10 / 16) | 20 × 20 고정 |
+| 시작·목표 | 매 에피소드 무작위 | `(0,0)` → `(19,19)` 고정 |
+| 행동 수 | 5 (정지 포함) | 4 |
+| 상태 차원 | `4 + 2N` (장애물 좌표 포함, 정규화) | 2 (자기 좌표만, 비정규화) |
+| 보상 | 희소 (+10/-10) + 근접 -0.5 + 스텝 -0.01 | 셰이핑 포함, 장애물 종류별 페널티, 에피소드별 증폭 |
+| 충돌 시 | 에피소드 즉시 종료 | 이동만 차단, 에피소드 계속 |
+| 지원 알고리즘 | DQN, PPO (SB3 구현) | Deep SARSA, Double DQN, A2C, PPO (직접 구현) |
+| 시각화 | ASCII 렌더 + matplotlib 막대그래프 | Tkinter 실시간 GUI |
+| 설정 방식 | YAML | 코드 내 상수 + CLI 플래그 |
+| 결과 기록 | `results/metrics.csv` 누적 + PNG + TensorBoard | stdout 출력만 |
+| 헤드리스 실행 | 가능 | 불가 (디스플레이 필요) |
+| 재현성 | `seed` 고정, 설정 파일로 관리 | `Env(seed=1)` 기본, 에이전트 시드 미고정 |
+
+**요약**: 계통 B는 알고리즘을 밑바닥부터 구현해 학습 과정을 눈으로 보여주는 **교육·시연용 원본**이고,
+계통 A는 검증된 라이브러리 위에서 실험을 설정 파일로 관리하고 지표를 자동 축적하는
+**재현 가능한 연구 파이프라인**이다.
+
+---
+
+### 8. 부록 — 파일별 인덱스
+
+> 줄 수는 갱신 시점의 값이다. 코드가 바뀌면 어긋나므로 대략적인 규모로만 읽으면 된다.
+
+**환경**
+
+| 파일 | 줄 수 | 핵심 심볼 | 한 줄 요약 |
+|---|---|---|---|
+| [src/envs/asv_grid_env.py](../src/envs/asv_grid_env.py) | 156 | `ASVGridEnv`, `_ACTION_DELTAS` | Gymnasium 규약 ASV 충돌회피 그리드월드 |
+| [src/envs/\_\_init\_\_.py](../src/envs/__init__.py) | 12 | `register("ASVGrid-v0")`, `register("ASVOcean-v0")` | Gymnasium 레지스트리 등록 |
+| [src/envs/discretize.py](../src/envs/discretize.py) | 93 | `DiscretizeActionWrapper` | 연속 행동 → 21개 이산 버튼 (DQN/SARSA용) |
+
+**학습·평가 파이프라인**
+
+| 파일 | 줄 수 | 핵심 심볼 | 한 줄 요약 |
+|---|---|---|---|
+| [src/train.py](../src/train.py) | 100 | `main()`, `StepCheckpointCallback` | YAML → SB3 학습 + 중간 체크포인트 |
+| [src/evaluate.py](../src/evaluate.py) | 216 | `evaluate()`, `append_metrics_csv()`, `metrics_lock()` | 정책 롤아웃 → 7개 지표 → CSV/PNG |
+| [src/utils.py](../src/utils.py) | 87 | `load_config()`, `make_env()`, `resolve_run()`, `checkpoint_path()` | 공통 유틸 |
+| [src/algos/\_\_init\_\_.py](../src/algos/__init__.py) | 26 | `ALGOS`, `resolve_algo()` | 알고리즘 레지스트리 (5종) |
+| [src/algos/expected_sarsa.py](../src/algos/expected_sarsa.py) | 96 | `ExpectedSarsa` | SB3 `DQN` 상속, 타깃만 기대값으로 |
+| [run_comparison.ps1](../run_comparison.ps1) | 177 | — | 다중 시드·설정 일괄 실행 (병렬·체크포인트 평가) |
+
+**시각화**
+
+| 파일 | 줄 수 | 핵심 심볼 | 한 줄 요약 |
+|---|---|---|---|
+| [src/viz/record.py](../src/viz/record.py) | 127 | `EpisodeRecord`, `save_episode()` | 에피소드 기록 자료구조·파일 형식 |
+| [src/viz/recorder.py](../src/viz/recorder.py) | 170 | `record_episode()`, `record_runs()` | 정책 실행 → 기록 (같은 시드로 여러 알고리즘) |
+| [src/viz/artist.py](../src/viz/artist.py) | 113 | `MapArtist` | matplotlib 그리기 (Tk 무관) |
+| [src/viz/app.py](../src/viz/app.py) | 296 | `ReplayApp`, `launch()` | Tkinter 재생 뷰어 |
+| [src/envs/ocean/renderer.py](../src/envs/ocean/renderer.py) | 72 | `OceanRenderer` | 구세대 렌더러 (`env.render()`용) |
+
+**진입점**
+
+| 파일 | 줄 수 | 핵심 심볼 | 한 줄 요약 |
+|---|---|---|---|
+| [watch_policy.py](../watch_policy.py) | 63 | `main()` | 그리드 정책 항적 (터미널 ASCII) |
+| [watch_ocean_policy.py](../watch_ocean_policy.py) | 65 | `main()` | ocean 정책 항적을 PNG 프레임으로 저장 |
+| [watch_gui.py](../watch_gui.py) | 76 | `main()`, `COMPARISON_CONFIGS` | 기록 + GUI 재생 뷰어 실행 |
+
+**과거 팀 코드**
+
+| 파일 | 줄 수 | 핵심 심볼 | 한 줄 요약 |
+|---|---|---|---|
+| [examples/gridworld_env_demo.py](../examples/gridworld_env_demo.py) | 369 | `Env`, `DIFF_PRESETS`, `_phi()`, `_penalty_mult()` | 김은서팀 Tkinter 20×20 환경 (셰이핑 + 난이도 프리셋) |
+| [examples/rl_agents_demo.py](../examples/rl_agents_demo.py) | 436 | `QNet`, `ActorCritic`, `AgentSARSA/DQN/A2C/PPO`, `evaluate_policy()` | 손선아팀 TensorFlow 에이전트 4종 + 학습/평가 루프 |
+| [notebooks/run_colab.ipynb](../notebooks/run_colab.ipynb) | 8 cells | — | Colab 실행 시나리오 |
+| [src/envs/asv_ocean_env.py](../src/envs/asv_ocean_env.py) | 526 | `ASVOceanEnv` | 기후·해양 결합 연속제어 환경 ([9장](simulator.md#4-설계-결정)) |
+| [src/envs/ocean/fields.py](../src/envs/ocean/fields.py) | 262 | `ClimateRegime`, `OceanState`, `_SpectralGrid` | 기후 레짐 + FFT 스펙트럴 필드 생성기 |
+| [src/envs/ocean/ship_dynamics.py](../src/envs/ocean/ship_dynamics.py) | 100 | `ShipParams`, `ShipState`, `step_ship()` | 3-DOF 노모토 선박 운동학 |
+| [src/envs/ocean/traffic.py](../src/envs/ocean/traffic.py) | 86 | `TrafficManager`, `OtherShip` | 타선박 트래픽 (등속직선 + 단순 반응형) |
+| [src/envs/ocean/rewards.py](../src/envs/ocean/rewards.py) | 63 | `closest_point_of_approach()`, `potential_shaping()` 외 | CPA/셰이핑/내항성/연료 보상 구성요소 |
+
+**설정·테스트**
+
+| 경로 | 규모 | 한 줄 요약 |
+|---|---|---|
+| [configs/](../configs/) | 22개 YAML | 그리드 2 · ocean 비교 6 · 600k 6 · γ 파일럿 6 · SAC 1 · 참조본 1 |
+| [tests/](../tests/) | 1,503줄 / 184개 테스트 | 물리 엔진·환경·이산화·SARSA·설정 불변식·체크포인트·시각화 |
+
+---
+
 ## 관련 문서
 
-- [code-analysis.md](code-analysis.md) — 코드 내부 구조, 알고리즘 구현, 보상 설계, 확인된 문제점 전체 목록
+- [simulator.md](simulator.md) — 시뮬레이터 제작기·기술 명세·YAML 레퍼런스·용어집
+- [experiments.md](experiments.md) — 평가 프로토콜·실험 결과·다음 단계
