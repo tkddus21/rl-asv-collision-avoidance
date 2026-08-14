@@ -346,6 +346,75 @@ def test_record_runs_rerecords_when_existing_seeds_differ(tmp_path, monkeypatch)
     assert len(calls) == 2, "시드가 다른데 재사용하면 비교가 오염된다"
 
 
+def _fake_run_dir(root, name, seeds):
+    from src.viz.record import write_index
+
+    d = root / name
+    d.mkdir()
+    write_index(d, [{"ep": i, "file": f"ep{i:03d}.npz", "seed": s,
+                     "outcome": "성공", "steps": 10} for i, s in enumerate(seeds)])
+    return d
+
+
+def test_records_parent_dir_expands_to_all_runs(tmp_path):
+    """폴더를 하나만 주면 알고리즘 드롭다운이 비활성화된다.
+
+    상위 폴더를 통째로 열었을 때 하위 기록이 모두 잡혀야 여러 알고리즘을 비교할 수 있다.
+    """
+    import watch_gui
+
+    for n in ("runB", "runA"):
+        _fake_run_dir(tmp_path, n, [0, 1])
+    dirs = watch_gui.resolve_record_dirs([str(tmp_path)])
+    assert [d.name for d in dirs] == ["runA", "runB"], "이름 순으로 정렬되어야 한다"
+
+
+def test_records_accepts_a_single_run_dir(tmp_path):
+    import watch_gui
+
+    d = _fake_run_dir(tmp_path, "runA", [0, 1])
+    assert watch_gui.resolve_record_dirs([str(d)]) == [d]
+
+
+def test_records_deduplicates_overlapping_paths(tmp_path):
+    """상위 폴더와 그 하위를 함께 주면 드롭다운에 같은 실행이 두 번 뜬다."""
+    import watch_gui
+
+    d = _fake_run_dir(tmp_path, "runA", [0, 1])
+    dirs = watch_gui.resolve_record_dirs([str(tmp_path), str(d)])
+    assert len(dirs) == 1
+
+
+def test_records_without_index_gives_actionable_error(tmp_path):
+    import watch_gui
+
+    (tmp_path / "empty").mkdir()
+    with pytest.raises(SystemExit, match="--compare"):
+        watch_gui.resolve_record_dirs([str(tmp_path / "empty")])
+
+
+def test_seed_alignment_accepts_prefix_match(tmp_path, capsys):
+    """길이가 달라도 앞부분 시드가 같으면 그 구간은 같은 상황이다."""
+    import watch_gui
+
+    a = _fake_run_dir(tmp_path, "runA", [0, 1, 2])
+    b = _fake_run_dir(tmp_path, "runB", [0, 1, 2, 3, 4])
+    watch_gui.report_seed_alignment([a, b])
+    out = capsys.readouterr().out
+    assert "직접 비교됩니다" in out and "⚠️" not in out
+
+
+def test_seed_alignment_warns_when_seeds_differ(tmp_path, capsys):
+    """시드가 다른 기록을 섞으면 서로 다른 문제를 나란히 놓게 된다 — 조용히 넘어가면 안 된다."""
+    import watch_gui
+
+    a = _fake_run_dir(tmp_path, "runA", [0, 1, 2])
+    b = _fake_run_dir(tmp_path, "runB", [7, 8, 9])
+    watch_gui.report_seed_alignment([a, b])
+    out = capsys.readouterr().out
+    assert "⚠️" in out and "직접 비교할 수 없습니다" in out
+
+
 def test_run_labels_are_short_and_distinct(recorded, tmp_path):
     import matplotlib
     matplotlib.use("Agg")
