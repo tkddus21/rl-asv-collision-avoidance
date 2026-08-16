@@ -32,6 +32,7 @@ class ShipParams:
     wind_drag_coef: float = 0.0003
     wave_drag_coef: float = 0.004
     hs_limit_m: float = 3.0          # 안전운항한계 유의파고. 초과 시 저항 비선형 급증
+    rudder_min_speed_mps: float = 0.5  # 타효 발생 최소 속도. 이하에서는 선형 감쇠(U=0이면 타효 0)
 
 
 @dataclass
@@ -87,8 +88,10 @@ def step_ship(
     )
 
     for _ in range(substeps):
-        # 회두: 1차 Nomoto 모델
-        r_dot = (params.nomoto_K * delta - r) / params.nomoto_T
+        # 회두: 1차 Nomoto 모델 (타효는 유속에 비례 — 저속/정지 시 선형 감쇠)
+        rudder_effectiveness = min(1.0, max(0.0, u / params.rudder_min_speed_mps))
+        effective_rudder = delta * rudder_effectiveness
+        r_dot = (params.nomoto_K * effective_rudder - r) / params.nomoto_T
         r = r + r_dot * h
         psi = wrap_angle(psi + r * h)
 
