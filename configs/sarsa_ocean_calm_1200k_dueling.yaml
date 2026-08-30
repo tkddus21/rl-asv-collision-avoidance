@@ -1,0 +1,95 @@
+# sarsa_ocean_calm_dueling — 예산 1.2M (환경 무변경)
+#
+# 근거·주의사항은 sarsa_ocean_calm_1200k_bignet.yaml의 머리말과 동일하다.
+# 요지: 600k 학습곡선이 세 조건 모두 아직 상승 중이고(Dueling +7.4, 3/5 시드),
+# exploration_fraction은 절대 감쇠 길이 90k를 유지하도록 0.15 -> 0.075로 낮췄다.
+#
+# 이 설정을 bignet과 함께 돌리는 이유: 600k에서 두 조건의 개선 기전이 같아 보였다
+# (분해능 개선이 아니라 '정지를 1등으로 고르는 비율' 61% -> 34%/31%). 기전이 같다면
+# 예산 확대에 대한 반응도 비슷해야 한다. 갈리면 기전이 다르다는 뜻이다.
+#
+# **환경은 전혀 건드리지 않는다.**
+algo: sarsa
+seed: 0
+total_timesteps: 1200000
+env:
+  type: ocean
+  world_size_m: 2000.0
+  dt_s: 1.0
+  physics_substeps: 4
+  max_episode_time_s: 1800
+  goal_radius_m: 30.0
+  climate:
+    mode: fixed
+    fixed_regime: calm
+  ocean_field:
+    resolution: 32
+    update_interval_s: 60.0
+    current_correlation_length_m: 800.0
+    wind_correlation_length_m: 1500.0
+    wave_correlation_length_m: 1000.0
+  ship:
+    length_m: 30.0
+    max_speed_mps: 7.0
+    max_rudder_deg: 35
+    nomoto_T: 8.0
+    nomoto_K: 0.15
+    hs_limit_m: 3.0
+  traffic:
+    n_dynamic_ships: 4
+    reactive_fraction: 0.3
+  hazards:
+    n_static: 3
+    min_hazard_radius_m: 20.0
+  observation:
+    max_tracked_ships: 5
+    max_tracked_hazards: 3
+    forecast_points_m:
+    - 200
+    - 500
+    include_climate_onehot: true
+  reward:
+    shaping_alpha: 0.01
+    shaping_gamma: 1.0
+    cpa_safety_domain_m: 100.0
+    cpa_time_horizon_s: 120.0
+    cpa_penalty_scale: 5.0
+    seakeeping_penalty_scale: 2.0
+    fuel_cost_scale: 0.01
+    collision_penalty: -100.0
+    grounding_penalty: -100.0
+    goal_bonus: 100.0
+  discretize:
+    rudder_levels:
+    - -1.0
+    - -0.5
+    - -0.2
+    - 0.0
+    - 0.2
+    - 0.5
+    - 1.0
+    throttle_levels:
+    - 0.0
+    - 0.5
+    - 1.0
+policy:
+  policy: DuelingMlpPolicy
+  learning_rate: 0.0003
+  buffer_size: 200000
+  batch_size: 256
+  gamma: 0.99
+  train_freq: 4
+  gradient_steps: 1
+  target_update_interval: 1000
+  learning_starts: 5000
+  exploration_fraction: 0.075
+  exploration_final_eps: 0.1
+eval:
+  n_episodes: 50
+output:
+  model_path: results/models/sarsa_ocean_calm_1200k_dueling.zip
+  log_dir: results/logs/sarsa_ocean_calm_1200k_dueling
+  checkpoints:
+  - 300000
+  - 600000
+  - 900000

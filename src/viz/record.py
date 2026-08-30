@@ -52,7 +52,11 @@ def classify_outcome(info: dict[str, Any], truncated: bool) -> str:
 class EpisodeRecord:
     """에피소드 하나의 전체 기록.
 
-    T = 스텝 수, N = 타선박 수, F = 필드 스냅샷 수, G = 필드 격자 크기.
+    T = **프레임 수**, N = 타선박 수, F = 필드 스냅샷 수, G = 필드 격자 크기.
+
+    프레임 0은 `reset()` 직후(출발 순간, 속도 0, 행동 없음)이고, 프레임 k는 환경을
+    k스텝 진행한 뒤다. 따라서 **T = 환경 스텝 수 + 1**이며 `meta["steps"]`는
+    환경 스텝 수(evaluate.py의 `avg_steps`와 같은 뜻)를 담는다.
     """
 
     own: np.ndarray                  # (T, 5)  x, y, heading, u, r

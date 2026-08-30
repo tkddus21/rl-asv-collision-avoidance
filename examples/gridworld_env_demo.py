@@ -1,7 +1,7 @@
 import time
 import numpy as np
 import tkinter as tk
-from PIL import ImageTk, Image
+from PIL import ImageTk
 
 SHAPING_ALPHA = 1.0
 GAMMA = 0.99

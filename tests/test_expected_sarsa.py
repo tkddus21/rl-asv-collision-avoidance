@@ -1,6 +1,5 @@
 """Expected SARSA 검증 — 타깃 식, 시간초과 부트스트랩, 평가 결정성."""
 import numpy as np
-import pytest
 import torch as th
 from stable_baselines3 import DQN
 

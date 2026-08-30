@@ -546,7 +546,7 @@ y축은 위로 증가하도록 뒤집어 출력되므로 해도(海圖) 감각�
 
 > ⚠️ 가치기반(`dqn`/`sarsa`)을 `discretize` 없이 쓰면 `train.py`가 시작 전에 차단하고
 > 해결 방법을 알려준다. 배경과 설계 근거는
-> [simulator.md 7.1~7.2절](simulator.md#71-이산-행동-옵션--envdiscretize) 참고.
+> [simulator.md 7.1~7.2절](simulator.md#111-이산-행동-옵션--envdiscretize) 참고.
 
 **③과 마찬가지로 GUI가 없다** — `train.py`/`evaluate.py`는 `render()`를 호출하지 않는다.
 대신 matplotlib 기반 렌더러가 있어([src/envs/ocean/renderer.py](../src/envs/ocean/renderer.py)),

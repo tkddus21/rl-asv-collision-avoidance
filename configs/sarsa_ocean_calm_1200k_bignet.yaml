@@ -1,0 +1,109 @@
+# sarsa_ocean_calm_bignet — 예산 1.2M (환경 무변경)
+#
+# 근거(실측): 600k 학습곡선에서 SARSA는 세 조건 모두 아직 오르는 중이다.
+#   현행    중반 55.3 -> 후반 69.7  (+14.4, 5시드 중 4개 상승)
+#   Dueling 중반 44.1 -> 후반 51.5  (+7.4,  3/5)
+#   큰신경망 중반 51.5 -> 후반 58.0  (+6.4,  3/5)
+# A2C가 300k에 평평해진 것과 대조적이다. 즉 SARSA에게 600k는 아직 부족하다.
+#
+# 다만 현행 SARSA는 300k -> 600k에서 오히려 -0.15로 나빠졌다(정지 함정이 깊어져서).
+# 이 설정은 시간초과가 0으로 사라진 조건이므로 그 함정이 없다. 예산 확대가
+# 조건에 따라 다르게 작용하는지 확인하는 것이 이 실험의 목적이다.
+#
+# **exploration_fraction 주의** — 총 스텝의 '비율'이므로 예산을 바꾸면 반드시 조정해야
+# 한다. eps 감쇠의 절대 길이를 90k 스텝으로 고정한다:
+#     600k x 0.15 = 90k     1.2M x 0.075 = 90k
+# 조정하지 않으면 '예산 효과'가 아니라 '탐험 스케줄 효과'를 재게 된다.
+#
+# checkpoints의 600000은 sarsa_ocean_calm_600k_bignet과 탐험 스케줄까지 동일하므로
+# 그 단독 학습 결과와 일치해야 한다(내부 정합성 검사).
+#
+# **환경은 전혀 건드리지 않는다.**
+algo: sarsa
+seed: 0
+total_timesteps: 1200000
+env:
+  type: ocean
+  world_size_m: 2000.0
+  dt_s: 1.0
+  physics_substeps: 4
+  max_episode_time_s: 1800
+  goal_radius_m: 30.0
+  climate:
+    mode: fixed
+    fixed_regime: calm
+  ocean_field:
+    resolution: 32
+    update_interval_s: 60.0
+    current_correlation_length_m: 800.0
+    wind_correlation_length_m: 1500.0
+    wave_correlation_length_m: 1000.0
+  ship:
+    length_m: 30.0
+    max_speed_mps: 7.0
+    max_rudder_deg: 35
+    nomoto_T: 8.0
+    nomoto_K: 0.15
+    hs_limit_m: 3.0
+  traffic:
+    n_dynamic_ships: 4
+    reactive_fraction: 0.3
+  hazards:
+    n_static: 3
+    min_hazard_radius_m: 20.0
+  observation:
+    max_tracked_ships: 5
+    max_tracked_hazards: 3
+    forecast_points_m:
+    - 200
+    - 500
+    include_climate_onehot: true
+  reward:
+    shaping_alpha: 0.01
+    shaping_gamma: 1.0
+    cpa_safety_domain_m: 100.0
+    cpa_time_horizon_s: 120.0
+    cpa_penalty_scale: 5.0
+    seakeeping_penalty_scale: 2.0
+    fuel_cost_scale: 0.01
+    collision_penalty: -100.0
+    grounding_penalty: -100.0
+    goal_bonus: 100.0
+  discretize:
+    rudder_levels:
+    - -1.0
+    - -0.5
+    - -0.2
+    - 0.0
+    - 0.2
+    - 0.5
+    - 1.0
+    throttle_levels:
+    - 0.0
+    - 0.5
+    - 1.0
+policy:
+  policy: MlpPolicy
+  learning_rate: 0.0003
+  buffer_size: 200000
+  batch_size: 256
+  gamma: 0.99
+  train_freq: 4
+  gradient_steps: 1
+  target_update_interval: 1000
+  learning_starts: 5000
+  exploration_fraction: 0.075
+  exploration_final_eps: 0.1
+  policy_kwargs:
+    net_arch:
+    - 256
+    - 256
+eval:
+  n_episodes: 50
+output:
+  model_path: results/models/sarsa_ocean_calm_1200k_bignet.zip
+  log_dir: results/logs/sarsa_ocean_calm_1200k_bignet
+  checkpoints:
+  - 300000
+  - 600000
+  - 900000

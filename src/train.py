@@ -8,7 +8,7 @@ from gymnasium import spaces
 from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.monitor import Monitor
 
-from src.algos import ALGOS, DISCRETE_ONLY, resolve_algo
+from src.algos import ALGOS, DISCRETE_ONLY, resolve_algo, resolve_policy
 from src.utils import checkpoint_path, load_config, make_env, resolve_run, set_seed
 
 # 레지스트리는 src/algos에 하나만 둔다. 아래 두 이름은 기존 임포트 호환용 별칭이다.
@@ -92,7 +92,9 @@ def main() -> None:
     model_path.parent.mkdir(parents=True, exist_ok=True)
 
     policy_kwargs = dict(config.get("policy", {}))
-    policy = policy_kwargs.pop("policy", "MlpPolicy")
+    # 저장소가 추가한 정책(DuelingMlpPolicy 등)은 클래스로 바꿔 넘긴다.
+    # SB3 기본 문자열은 그대로 통과한다.
+    policy = resolve_policy(policy_kwargs.pop("policy", "MlpPolicy"))
 
     model = algo_cls(
         policy,

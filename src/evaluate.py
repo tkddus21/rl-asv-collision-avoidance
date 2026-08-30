@@ -7,6 +7,7 @@ import csv
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Sequence
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -23,6 +24,9 @@ _METRICS_FIELDS = [
     "algo",
     "seed",          # 다중 시드 실험에서 행을 시드별로 묶기 위해 필요
     "n_episodes",
+    # 평가 에피소드를 어떻게 뽑았는지. 빈 값은 이 열이 생기기 전의 기록으로, 정책마다
+    # 다른 에피소드를 평가한 것이라 새 행과 직접 비교하면 안 된다(공통난수 아님).
+    "eval_seeding",
     "success_rate",
     "collision_rate",       # 타선박 충돌 + 좌초 (기존 스키마 호환을 위해 합산 유지)
     "ship_collision_rate",  # 타선박과의 충돌만
@@ -51,7 +55,32 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def evaluate(model, env, n_episodes: int) -> dict[str, float]:
+def evaluate(model, env, n_episodes: int, episode_seeds: Sequence[int] | None = None) -> dict[str, float]:
+    """정책을 n_episodes번 굴려 지표를 집계한다.
+
+    episode_seeds를 주면(기본: 0..n_episodes-1) 매 에피소드를 그 시드로 reset한다.
+    **공통난수(common random numbers)** 를 쓰기 위한 것이며, 이게 없으면 시드로 짝지은
+    비교가 성립하지 않는다.
+
+    이유(실측) — 환경 난수 스트림은 step() 중에도 소비된다(해양장 갱신·타선박 거동).
+    첫 에피소드만 seed로 고정하고 이후 reset()을 인자 없이 부르면, 에피소드 길이가
+    정책마다 다르므로 두 번째 에피소드부터 서로 다른 문제를 풀게 된다:
+
+        정책 A(755스텝 후) -> 2번 에피소드 시작 [430.0, 234.9], 목표 [1232.5, 234.0]
+        정책 B(907스텝 후) -> 2번 에피소드 시작 [456.4, 1117.6], 목표 [1479.8, 1621.4]
+
+    즉 "같은 시드로 짝지었다"고 해도 평가 문제집이 달라 짝지은 차이에 평가표본 잡음이
+    통째로 섞인다. 차이가 작은 쌍일수록 그 몫이 커진다(실측: 평가표본 SD 50에피소드
+    기준 0.054~0.062로, A2C 대 A2C이산의 관측 차이 SD 0.033보다 크다).
+    """
+    if episode_seeds is None:
+        episode_seeds = range(n_episodes)
+    episode_seeds = list(episode_seeds)
+    if len(episode_seeds) != n_episodes:
+        raise ValueError(
+            f"episode_seeds 개수({len(episode_seeds)})가 n_episodes({n_episodes})와 다릅니다."
+        )
+
     # 이산 행동공간(ASVGridEnv)은 SB3가 스칼라 배열을 반환해 int() 캐스팅이 필요하지만,
     # 연속 행동공간(ASVOceanEnv 등)은 다차원 배열 그대로 step()에 넘겨야 한다.
     discrete_action = isinstance(env.action_space, spaces.Discrete)
@@ -63,8 +92,8 @@ def evaluate(model, env, n_episodes: int) -> dict[str, float]:
     steps = []
     min_distances = []
 
-    for _ in range(n_episodes):
-        obs, _ = env.reset()
+    for ep_seed in episode_seeds:
+        obs, _ = env.reset(seed=int(ep_seed))
         done = False
         ep_reward = 0.0
         ep_steps = 0
@@ -79,6 +108,11 @@ def evaluate(model, env, n_episodes: int) -> dict[str, float]:
             ep_reward += reward
             ep_steps += 1
             ep_min_dist = min(ep_min_dist, info["min_obstacle_distance"])
+
+        # 루프 횟수는 env.step() 호출 수, 즉 '결정 횟수'다. 행동 반복 래퍼를 쓰면
+        # 한 번의 결정이 여러 환경 스텝을 소비하므로 둘이 달라진다. 지표는 조건에
+        # 상관없이 비교돼야 하므로 환경이 세는 스텝 수를 우선 쓴다.
+        ep_steps = int(info.get("step_count", ep_steps))
 
         if info.get("reached_goal"):
             successes += 1
@@ -238,7 +272,10 @@ def main() -> None:
     env.reset(seed=seed)
 
     n_episodes = args.n_episodes or config.get("eval", {}).get("n_episodes", 50)
-    metrics = evaluate(model, env, n_episodes)
+    # 평가 에피소드는 학습 시드와 무관하게 0..n-1로 고정한다. 모든 설정·모든 시드가
+    # 같은 문제집을 풀어야 짝지은 비교에서 평가표본 잡음이 상쇄된다.
+    episode_seeds = list(range(n_episodes))
+    metrics = evaluate(model, env, n_episodes, episode_seeds)
 
     row = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -246,6 +283,7 @@ def main() -> None:
         "algo": algo_name,
         "seed": seed,
         "n_episodes": n_episodes,
+        "eval_seeding": f"fixed0-{n_episodes - 1}",
         **metrics,
     }
     append_metrics_csv(Path("results/metrics.csv"), row)

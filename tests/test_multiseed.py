@@ -114,17 +114,14 @@ def test_cli_seed_flag_exists_on_both_scripts(seed):
     import src.evaluate as ev
     import src.train as tr
 
-    for mod in (tr, ev):
-        parser_args = mod.parse_args.__doc__  # 존재 여부만으로는 부족하므로 실제 파싱
-    ns = tr.parse_args.__wrapped__ if hasattr(tr.parse_args, "__wrapped__") else None
-    # argparse 파서를 직접 만들어 --seed 수용 여부 확인
-    import argparse
+    # 플래그가 선언만 되어 있고 실제로는 파싱되지 않는 경우가 있어, sys.argv를 갈아끼워
+    # 진짜로 파싱해 본다.
     import contextlib
     import io
     import sys
 
-    for mod, extra in ((tr, []), (ev, [])):
-        argv = ["prog", "--config", "configs/foo.yaml", "--seed", str(seed)] + extra
+    for mod in (tr, ev):
+        argv = ["prog", "--config", "configs/foo.yaml", "--seed", str(seed)]
         old = sys.argv
         sys.argv = argv
         try:
