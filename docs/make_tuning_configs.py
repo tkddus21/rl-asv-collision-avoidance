@@ -99,6 +99,7 @@ BEST = [wide_risk, roles_obs, pass_pen, stop_norisk]     # 3차 DQN 최고 (wide
 # (dqn은 f_side_stoppen, a2cd는 a_side와 내용이 같다.)
 ARMS = {"g_side1": [wide_risk, roles_obs, stop_penalty, side1],
         "g_explore": [wide_risk, roles_obs, stop_penalty, side05, explore],
+        "h_wrs": [wide_risk, roles_obs, stop_penalty],
         "cstar": [wide_risk, roles_obs, stop_penalty, side05],
         "f_side": BEST + [side05], "f_side_rep5": BEST + [side05, rep5],
         "f_side_stoppen": [wide_risk, roles_obs, side05, stop_penalty],
@@ -125,9 +126,9 @@ if __name__ == "__main__":
         for arm, fns in ARMS.items():
             if (arm.startswith(("d_", "e_", "f_", "g_")) or arm == "dstar") and algo != "dqn":
                 continue   # DQN 전용 팔
-            if arm == "cstar" and algo in ("dqn", "a2cd"):
+            if arm in ("cstar", "h_wrs") and algo in ("dqn", "a2cd"):
                 continue   # 두 알고리즘은 기존 팔(f_side_stoppen, a_side)과 같다
-            if arm != "cstar" and algo not in ("dqn", "a2cd"):
+            if arm not in ("cstar", "h_wrs") and algo not in ("dqn", "a2cd"):
                 continue
             if arm.startswith("a_") and algo != "a2cd":
                 continue   # A2C-D 전용 팔
