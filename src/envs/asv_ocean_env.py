@@ -114,6 +114,10 @@ _DEFAULT_COLREGS: dict[str, Any] = {
     # (양수로 적는다. 0이면 끈다). 마주침은 상대를 내 우현에 두고 지난 경우, 횡단은 상대의 앞을
     # 가로지른 경우가 해당한다.
     "pass_penalty": 0.0,
+    # 위험 중(마주침·피할 의무 횡단)에 지금 침로를 유지하면 규칙과 반대쪽으로 지나치게 될 때
+    # 스텝마다 받는 벌점(양수, 0이면 끈다). pass_penalty가 지나친 뒤 한 번 주는 희소 신호라면
+    # 이쪽은 지나치기 전 매 스텝의 촘촘한 신호다. 예측은 현재 속도 유지(CPA) 기준이다.
+    "side_penalty": 0.0,
 }
 _DEFAULT_STOP_PENALTY: dict[str, Any] = {
     "enabled": False,
@@ -467,6 +471,31 @@ class ASVOceanEnv(gym.Env):
             bearing = float(np.arctan2(y - own_pos[1], x - own_pos[0])) - self._own.heading_rad
             self._risk.update(i, dcpa, tcpa, bearing, ship.heading_rad - self._own.heading_rad, self.dt_s)
 
+    def _side_penalty(self, own_pos, own_vel, traffic_pos, traffic_vel) -> float:
+        """현재 속도를 유지했을 때 최근접에서 규칙과 반대쪽이면 스텝당 벌점(배가 여러 척이어도 한 번)."""
+        speed = float(np.hypot(*own_vel))
+        if speed < 1e-6:
+            return 0.0
+        for i in range(len(traffic_pos)):
+            role = self._risk.role_of(i)
+            if role not in (HEAD_ON, CROSSING_GIVE_WAY):
+                continue
+            _, tcpa = closest_point_of_approach(own_pos, own_vel, traffic_pos[i], traffic_vel[i])
+            if tcpa <= 0.0:
+                continue                                    # 이미 지나쳤다
+            own_cpa = own_pos + own_vel * tcpa
+            other_cpa = traffic_pos[i] + traffic_vel[i] * tcpa
+            if role == HEAD_ON:
+                r = other_cpa - own_cpa
+                wrong = own_vel[0] * r[1] - own_vel[1] * r[0] < 0.0     # 상대가 내 우현 쪽을 지난다
+            else:
+                v = traffic_vel[i]
+                vn = float(np.hypot(*v))
+                wrong = vn > 1e-6 and float(np.dot(own_cpa - other_cpa, v / vn)) > 0.0   # 상대 앞을 지난다
+            if wrong:
+                return -self.colregs_cfg["side_penalty"]
+        return 0.0
+
     def _pass_penalty(self, own_pos, own_vel, traffic_pos, traffic_vel) -> float:
         """최근접을 지나는 순간(TCPA가 양수에서 0 이하로) 규칙과 반대쪽이면 한 번만 벌한다."""
         total = 0.0
@@ -541,6 +570,9 @@ class ASVOceanEnv(gym.Env):
                 breakdown["stop"] = (-(self.stop_cfg["scale_in_risk"] if roles else self.stop_cfg["scale"])
                                      if stopped else 0.0)
                 total += breakdown["stop"]
+            if self.colregs_cfg["side_penalty"] > 0.0:
+                breakdown["side"] = self._side_penalty(own_pos, own_vel, traffic_pos, traffic_vel)
+                total += breakdown["side"]
             if self.colregs_cfg["pass_penalty"] > 0.0:
                 breakdown["pass"] = self._pass_penalty(own_pos, own_vel, traffic_pos, traffic_vel)
                 total += breakdown["pass"]

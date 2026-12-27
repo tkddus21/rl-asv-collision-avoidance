@@ -522,3 +522,26 @@ def test_stop_penalty_can_charge_less_during_risk():
         seen.add((bool(info["collision_risk_roles"]), round(info["reward_breakdown"]["stop"], 3)))
     assert seen <= {(False, -0.3), (True, -0.1)}
     assert (True, -0.1) in seen or (False, -0.3) in seen
+
+
+def test_side_penalty_is_dense_and_only_hits_the_wrong_predicted_side():
+    def total(kind, sign):
+        env = _env({"types": [kind], "avoid": False}, {"colregs": {"enabled": True, "side_penalty": 0.2}})
+        out, hits = 0.0, 0
+        for seed in range(8):
+            env.reset(seed=seed)
+            for t in range(300):
+                rudder = sign * 0.5 if t < 30 else (-sign * 0.5 if t < 55 else 0.0)
+                _, _, term, trunc, info = env.step(np.array([rudder, 1.0], np.float32))
+                p = info["reward_breakdown"]["side"]
+                assert p in (0.0, -0.2)
+                out += p
+                hits += p < 0.0
+                if term or trunc:
+                    break
+        return out, hits
+
+    for kind in (enc.HEAD_ON, enc.CROSSING_STARBOARD):
+        starboard, _ = total(kind, -1)
+        port, port_hits = total(kind, +1)
+        assert port < starboard <= 0.0 and port_hits > 5     # 좌현으로 피하면 여러 스텝에 걸쳐 벌점

@@ -74,13 +74,20 @@ def rep5_onpolicy(cfg):   # A2C/PPO용: 결정 하나를 5스텝 유지, 환경 
     cfg["output"]["checkpoints"] = [60000]
 
 
+def side05(cfg):          # 위험 중 지금 침로면 규칙과 반대쪽으로 지나칠 때 스텝마다 -0.2 (촘촘한 신호)
+    cfg["env"]["reward"]["colregs"]["side_penalty"] = 0.2
+
+
 def plain_enc(cfg):       # 조우 배만 켜고 새 벌점은 모두 끈다 (관측 72개, 기존 보상과 같음)
     cfg["env"]["reward"]["colregs"]["enabled"] = False
     cfg["env"]["reward"]["cross_track"]["enabled"] = False
 
 
 BEST = [wide_risk, roles_obs, pass_pen, stop_norisk]     # 3차 DQN 최고 (wide+roles+pass+stopnr)
-ARMS = {"e_rep5_risk05": BEST + [risk_stop_half, rep5],
+ARMS = {"f_side": BEST + [side05], "f_side_rep5": BEST + [side05, rep5],
+        "f_side_stoppen": [wide_risk, roles_obs, side05, stop_penalty],
+        "a_side": [wide_risk, roles_obs, stop_penalty, side05],
+        "e_rep5_risk05": BEST + [risk_stop_half, rep5],
         "e_rep5_stoppen": [wide_risk, roles_obs, pass_pen, stop_penalty, rep5],
         "a_rep5": [wide_risk, roles_obs, stop_penalty, rep5_onpolicy],
         "d_risk05": BEST + [risk_stop_half], "d_pass30": [wide_risk, roles_obs, pass30, stop_norisk],
@@ -100,7 +107,7 @@ if __name__ == "__main__":
     for algo, base in BASES.items():
         ref = yaml.safe_load((ROOT / f"configs/{base}.yaml").read_text(encoding="utf-8"))
         for arm, fns in ARMS.items():
-            if (arm.startswith(("d_", "e_")) or arm == "dstar") and algo != "dqn":
+            if (arm.startswith(("d_", "e_", "f_")) or arm == "dstar") and algo != "dqn":
                 continue   # DQN 전용 팔
             if arm.startswith("a_") and algo != "a2cd":
                 continue   # A2C-D 전용 팔
