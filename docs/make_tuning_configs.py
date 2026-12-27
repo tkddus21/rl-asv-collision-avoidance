@@ -80,6 +80,15 @@ def side05(cfg):          # 위험 중 지금 침로면 규칙과 반대쪽으�
     cfg["env"]["reward"]["colregs"]["side_penalty"] = 0.2
 
 
+def side1(cfg):           # 촘촘한 방향 벌점 5배 (-1.0)
+    cfg["env"]["reward"]["colregs"]["side_penalty"] = 1.0
+
+
+def explore(cfg):         # 탐험을 더 오래, 최종 탐험률을 더 낮게 (가치 기반 진단)
+    cfg["policy"]["exploration_fraction"] = 0.3
+    cfg["policy"]["exploration_final_eps"] = 0.02
+
+
 def plain_enc(cfg):       # 조우 배만 켜고 새 벌점은 모두 끈다 (관측 72개, 기존 보상과 같음)
     cfg["env"]["reward"]["colregs"]["enabled"] = False
     cfg["env"]["reward"]["cross_track"]["enabled"] = False
@@ -88,7 +97,9 @@ def plain_enc(cfg):       # 조우 배만 켜고 새 벌점은 모두 끈다 (�
 BEST = [wide_risk, roles_obs, pass_pen, stop_norisk]     # 3차 DQN 최고 (wide+roles+pass+stopnr)
 # 공통 후보 C*: 두 알고리즘(DQN, A2C-D)에서 가장 나은 공통 설정. 6개 알고리즘에 같은 보상·관측을 쓴다.
 # (dqn은 f_side_stoppen, a2cd는 a_side와 내용이 같다.)
-ARMS = {"cstar": [wide_risk, roles_obs, stop_penalty, side05],
+ARMS = {"g_side1": [wide_risk, roles_obs, stop_penalty, side1],
+        "g_explore": [wide_risk, roles_obs, stop_penalty, side05, explore],
+        "cstar": [wide_risk, roles_obs, stop_penalty, side05],
         "f_side": BEST + [side05], "f_side_rep5": BEST + [side05, rep5],
         "f_side_stoppen": [wide_risk, roles_obs, side05, stop_penalty],
         "a_side": [wide_risk, roles_obs, stop_penalty, side05],
@@ -112,7 +123,7 @@ if __name__ == "__main__":
     for algo, base in BASES.items():
         ref = yaml.safe_load((ROOT / f"configs/{base}.yaml").read_text(encoding="utf-8"))
         for arm, fns in ARMS.items():
-            if (arm.startswith(("d_", "e_", "f_")) or arm == "dstar") and algo != "dqn":
+            if (arm.startswith(("d_", "e_", "f_", "g_")) or arm == "dstar") and algo != "dqn":
                 continue   # DQN 전용 팔
             if arm == "cstar" and algo in ("dqn", "a2cd"):
                 continue   # 두 알고리즘은 기존 팔(f_side_stoppen, a_side)과 같다
