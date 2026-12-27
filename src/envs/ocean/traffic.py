@@ -19,7 +19,7 @@ class OtherShip:
     y: float
     heading_rad: float
     speed_mps: float
-    behavior: str  # "straight" | "reactive"
+    behavior: str  # "straight" | "reactive" | "encounter"(encounter.EncounterShip)
 
 
 class TrafficManager:
@@ -66,8 +66,13 @@ class TrafficManager:
                 return pos
         return pos  # 실패해도 마지막 후보를 반환(무한루프 방지)
 
-    def step(self, dt_s: float, own_ship: ShipState) -> None:
+    def step(self, dt_s: float, own_ship: ShipState, own_vel: np.ndarray | None = None) -> None:
+        """own_vel(대지속도)은 조우 배의 회피 판단에만 쓴다."""
         for ship in self.ships:
+            if ship.behavior == "encounter":
+                if own_vel is None:
+                    raise ValueError("조우 배가 있으면 own_vel이 필요합니다.")
+                ship.steer(dt_s, np.array([own_ship.x, own_ship.y]), own_vel)
             if ship.behavior == "reactive":
                 dx = own_ship.x - ship.x
                 dy = own_ship.y - ship.y

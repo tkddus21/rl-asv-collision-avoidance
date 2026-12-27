@@ -15,11 +15,22 @@ import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
 
+from src.envs.ocean.colregs import NO_PORT_TURN_ROLES, CollisionRiskTracker
+from src.envs.ocean.encounter import (
+    DEFAULT_ENCOUNTER,
+    ENCOUNTER_TYPES,
+    Encounter,
+    generate_encounter,
+    straight_run_progress,
+)
 from src.envs.ocean.fields import CLIMATE_REGISTRY, OceanState, sample_climate_regime
 from src.envs.ocean.rewards import (
     closest_point_of_approach,
     cpa_risk_penalty,
+    cross_track_error,
+    cross_track_penalty,
     fuel_cost,
+    port_turn_penalty,
     potential_shaping,
     seakeeping_penalty,
 )
@@ -84,6 +95,34 @@ _DEFAULT_REWARD: dict[str, Any] = {
     "grounding_penalty": -100.0,
     "goal_bonus": 100.0,
 }
+# 아래 항목은 reward/traffic 안의 하위 블록이며 기본은 모두 꺼짐이다.
+_DEFAULT_COLREGS: dict[str, Any] = {
+    "enabled": False,
+    "penalty_scale": 1.0,     # 최대 각속도로 좌회전할 때의 스텝당 벌점
+    "deadband": 0.1,          # 최대 각속도의 이 비율 이하는 벌하지 않는다
+}
+_DEFAULT_CROSS_TRACK: dict[str, Any] = {
+    "enabled": False,
+    "max_penalty": 0.02,      # 스텝당 상한
+    "saturation_m": 200.0,    # 이 거리에서 상한에 닿는다 (관측값 정규화에도 쓴다)
+    "risk_weight": 0.0,       # 충돌 위험 중의 벌점 비율 (0 = 면제, 1 = 똑같이)
+}
+# 위험 시작 기준은 기존 cpa_safety_domain_m / cpa_time_horizon_s를 그대로 쓴다.
+_DEFAULT_COLLISION_RISK: dict[str, Any] = {
+    "exit_dcpa_m": 150.0,
+    "clear_time_s": 10.0,
+    "passed_time_s": 5.0,
+}
+# 조우 배 난수를 기존 난수열과 분리하는 상수. 같은 시드면 조우 배를 켜도 맵이 그대로다.
+_ENCOUNTER_STREAM = 0x454E43
+
+
+def _merged_block(overrides: dict[str, Any] | None, defaults: dict[str, Any], name: str) -> dict[str, Any]:
+    """새 설정 블록용 병합. 오타가 조용히 무시되지 않도록 모르는 키는 거부한다."""
+    unknown = set(overrides or {}) - set(defaults)
+    if unknown:
+        raise ValueError(f"{name}에 알 수 없는 설정이 있습니다: {sorted(unknown)}")
+    return _merged(overrides, defaults)
 
 
 def _merged(overrides: dict[str, Any] | None, defaults: dict[str, Any]) -> dict[str, Any]:
@@ -158,6 +197,30 @@ class ASVOceanEnv(gym.Env):
         self.observation_cfg = _merged(observation, _DEFAULT_OBSERVATION)
         self.reward_cfg = _merged(reward, _DEFAULT_REWARD)
 
+        self.encounter_cfg = _merged_block(
+            self.traffic_cfg.get("encounter"), DEFAULT_ENCOUNTER, "traffic.encounter")
+        bad_types = set(self.encounter_cfg["types"]) - set(ENCOUNTER_TYPES)
+        if bad_types or not self.encounter_cfg["types"]:
+            raise ValueError(
+                f"traffic.encounter.types는 {ENCOUNTER_TYPES} 중에서 하나 이상 골라야 합니다: "
+                f"{self.encounter_cfg['types']}")
+        self.colregs_cfg = _merged_block(
+            self.reward_cfg.get("colregs"), _DEFAULT_COLREGS, "reward.colregs")
+        self.cross_track_cfg = _merged_block(
+            self.reward_cfg.get("cross_track"), _DEFAULT_CROSS_TRACK, "reward.cross_track")
+        risk_cfg = _merged_block(
+            self.reward_cfg.get("collision_risk"), _DEFAULT_COLLISION_RISK, "reward.collision_risk")
+        self._use_encounter = bool(self.encounter_cfg["enabled"])
+        self._use_colregs = bool(self.colregs_cfg["enabled"])
+        self._use_cross_track = bool(self.cross_track_cfg["enabled"])
+        self._risk: CollisionRiskTracker | None = None
+        if self._use_encounter or self._use_colregs or self._use_cross_track:
+            self._risk = CollisionRiskTracker(
+                enter_dcpa_m=self.reward_cfg["cpa_safety_domain_m"],
+                horizon_s=self.reward_cfg["cpa_time_horizon_s"],
+                **risk_cfg,
+            )
+
         self.action_space = spaces.Box(
             low=np.array([-1.0, 0.0], dtype=np.float32),
             high=np.array([1.0, 1.0], dtype=np.float32),
@@ -175,10 +238,13 @@ class ASVOceanEnv(gym.Env):
             + self._n_climate
             + _HAZARD_FIELD_DIM * self._k_hazard
             + _SHIP_FIELD_DIM * self._k_ship
+            + (1 if self._use_cross_track else 0)
         )
         self.observation_space = spaces.Box(low=-1.0, high=1.0, shape=(obs_dim,), dtype=np.float32)
 
         self._rng: np.random.Generator = np.random.default_rng()
+        self._encounter_rng: np.random.Generator = np.random.default_rng()
+        self._encounter: Encounter | None = None
         self._traffic = TrafficManager(
             n_ships=self.traffic_cfg["n_dynamic_ships"],
             world_size_m=self.world_size_m,
@@ -190,6 +256,7 @@ class ASVOceanEnv(gym.Env):
         self._ocean: OceanState | None = None
         self._climate = None
         self._own = ShipState(x=0.0, y=0.0, heading_rad=0.0)
+        self._start = np.zeros(2)
         self._goal = np.zeros(2)
         self._hazards = np.zeros((0, 2))
         self._sim_time = 0.0
@@ -206,6 +273,7 @@ class ASVOceanEnv(gym.Env):
         if seed is not None:
             self._rng = np.random.default_rng(seed)
             self._traffic.rng = self._rng
+            self._encounter_rng = np.random.default_rng([seed, _ENCOUNTER_STREAM])
         self._sim_time = 0.0
         self._step_count = 0
 
@@ -229,6 +297,7 @@ class ASVOceanEnv(gym.Env):
         min_sep = max(self.world_size_m * 0.3, self.goal_radius_m * 3)
         start = self._sample_free_point([])
         goal = self._sample_free_point([(start, min_sep)])
+        self._start = start
         self._goal = goal
 
         exclude = [(start, self.goal_radius_m * 2), (goal, self.goal_radius_m * 2)]
@@ -244,11 +313,33 @@ class ASVOceanEnv(gym.Env):
         self._own = ShipState(x=float(start[0]), y=float(start[1]), heading_rad=heading0, u_mps=0.0, r_rad_s=0.0)
 
         self._traffic.reset(exclude_zones=exclude)
+        if self._risk is not None:
+            self._risk.reset()
+        if self._use_encounter:
+            self._add_encounter_ship(heading0)
 
         own_pos = np.array([self._own.x, self._own.y])
         self._prev_dist_to_goal = float(np.hypot(*(self._goal - own_pos)))
 
         return self._get_obs(), self._get_info()
+
+    def _add_encounter_ship(self, heading0: float) -> None:
+        """기존 배들 뒤에 조우 배 1척을 덧붙인다. 기존 난수열은 소비하지 않는다."""
+        def query(pos: np.ndarray):
+            wave_hs, wave_dir = self._ocean.query_wave(pos)
+            return self._ocean.query_current(pos), self._ocean.query_wind(pos), wave_hs, wave_dir
+
+        longest = float(np.hypot(*(self._goal - self._start))) * self.encounter_cfg["meet_fraction"][1]
+        progress = straight_run_progress(
+            self._start, heading0, longest, self.ship_params, query,
+            self.dt_s, self.physics_substeps, self.max_episode_time_s,
+        )
+        self._encounter = generate_encounter(
+            self._encounter_rng, self.encounter_cfg, self._start, self._goal, progress,
+            self.dt_s, self.world_size_m, self._hazards, self.hazards_cfg["min_hazard_radius_m"] * 2,
+        )
+        if self._encounter is not None:
+            self._traffic.ships.append(self._encounter.ship)
 
     def _sample_free_point(
         self, exclude_zones: list[tuple[np.ndarray, float]], min_radius: float = 0.0
@@ -279,7 +370,7 @@ class ASVOceanEnv(gym.Env):
             current_uv, wind_uv, wave_hs, wave_dir, self.dt_s,
             substeps=self.physics_substeps,
         )
-        self._traffic.step(self.dt_s, self._own)
+        self._traffic.step(self.dt_s, self._own, self._own_ground_velocity(current_uv))
         self._ocean.advance(self.dt_s)
         self._sim_time += self.dt_s
 
@@ -325,16 +416,33 @@ class ASVOceanEnv(gym.Env):
 
         return self._get_obs(), reward, terminated, truncated, info
 
+    def _own_ground_velocity(self, current_uv: np.ndarray) -> np.ndarray:
+        return np.array([
+            self._own.u_mps * np.cos(self._own.heading_rad) + current_uv[0],
+            self._own.u_mps * np.sin(self._own.heading_rad) + current_uv[1],
+        ])
+
+    def _cross_track_error(self) -> float:
+        return cross_track_error(np.array([self._own.x, self._own.y]), self._start, self._goal)
+
+    def _update_risk(self, own_pos, own_vel, traffic_pos, traffic_vel) -> None:
+        for i, ship in enumerate(self._traffic.ships):
+            x, y = traffic_pos[i]
+            if not (0.0 < x < self.world_size_m and 0.0 < y < self.world_size_m):
+                # 맵 경계에 막힌 배는 멈춰 있어도 속도가 남아 있어 가짜 위험을 만든다
+                self._risk.drop(i)
+                continue
+            dcpa, tcpa = closest_point_of_approach(own_pos, own_vel, traffic_pos[i], traffic_vel[i])
+            bearing = float(np.arctan2(y - own_pos[1], x - own_pos[0])) - self._own.heading_rad
+            self._risk.update(i, dcpa, tcpa, bearing, ship.heading_rad - self._own.heading_rad, self.dt_s)
+
     def _compute_reward(
         self, dist_to_goal, traffic_pos, wave_hs, rudder_cmd, throttle_cmd,
         current_uv, reached_goal, collision, grounded,
     ) -> tuple[float, dict[str, float]]:
         rc = self.reward_cfg
         own_pos = np.array([self._own.x, self._own.y])
-        own_vel = np.array([
-            self._own.u_mps * np.cos(self._own.heading_rad) + current_uv[0],
-            self._own.u_mps * np.sin(self._own.heading_rad) + current_uv[1],
-        ])
+        own_vel = self._own_ground_velocity(current_uv)
 
         shaping = potential_shaping(
             self._prev_dist_to_goal, dist_to_goal, rc["shaping_alpha"], rc["shaping_gamma"]
@@ -367,6 +475,26 @@ class ASVOceanEnv(gym.Env):
             "shaping": shaping, "cpa": cpa_total, "seakeeping": sea_penalty,
             "fuel": fuel, "terminal": terminal,
         }
+
+        if self._risk is not None:
+            self._update_risk(own_pos, own_vel, traffic_pos, traffic_vel)
+            roles = list(self._risk.active_roles().values())
+            if self._use_colregs:
+                # 해당하는 배가 여러 척이어도 스텝당 한 번만 벌한다
+                forbidden = any(role in NO_PORT_TURN_ROLES for role in roles)
+                max_yaw_rate = self.ship_params.nomoto_K * self.ship_params.max_rudder_rad
+                breakdown["colregs"] = port_turn_penalty(
+                    self._own.r_rad_s, max_yaw_rate,
+                    self.colregs_cfg["penalty_scale"], self.colregs_cfg["deadband"],
+                ) if forbidden else 0.0
+                total += breakdown["colregs"]
+            if self._use_cross_track:
+                ct = self.cross_track_cfg
+                breakdown["cross_track"] = cross_track_penalty(
+                    self._cross_track_error(), ct["max_penalty"], ct["saturation_m"],
+                    weight=ct["risk_weight"] if roles else 1.0,
+                )
+                total += breakdown["cross_track"]
         return float(total), breakdown
 
     # -------------------------------------------------------------- 관측 구성
@@ -440,9 +568,11 @@ class ASVOceanEnv(gym.Env):
         hazard_block = self._topk_hazard_block(scale)
         ship_block = self._topk_ship_block(scale)
 
-        obs = np.concatenate(
-            [own_block, local_ocean_block, forecast_block, climate_block, hazard_block, ship_block]
-        ).astype(np.float32)
+        blocks = [own_block, local_ocean_block, forecast_block, climate_block, hazard_block, ship_block]
+        if self._use_cross_track:
+            # 기존 관측의 위치가 바뀌지 않도록 맨 뒤에 붙인다. 양수 = 항로의 우현 쪽
+            blocks.append(np.array([self._cross_track_error() / self.cross_track_cfg["saturation_m"]]))
+        obs = np.concatenate(blocks).astype(np.float32)
         return np.clip(obs, -1.0, 1.0)
 
     def _topk_hazard_block(self, scale: float) -> np.ndarray:
@@ -503,13 +633,23 @@ class ASVOceanEnv(gym.Env):
         return block
 
     def _get_info(self) -> dict[str, Any]:
-        return {
+        info = {
             "agent_pos": np.array([self._own.x, self._own.y]),
             "goal_pos": self._goal.copy(),
             "climate_regime": self._climate.name if self._climate else None,
             "sim_time_s": self._sim_time,
             "step_count": self._step_count,
         }
+        if self._use_encounter:
+            enc = self._encounter
+            # None이면 이 맵에는 조우 배를 놓을 자리가 없었다는 뜻이다
+            info["encounter"] = None if enc is None else {
+                "type": enc.type, "requested_type": enc.requested_type,
+                "meet_point": enc.meet_point.copy(), "meet_time_s": enc.meet_time_s,
+            }
+        if self._risk is not None:
+            info["collision_risk_roles"] = self._risk.active_roles()   # {배 번호: 고정된 판정}
+        return info
 
     # -------------------------------------------------------------- snapshot
 

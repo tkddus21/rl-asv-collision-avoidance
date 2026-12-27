@@ -940,6 +940,24 @@ env:
 
 ---
 
+### 7.3 조우 상황 · COLREGs · 항로 이탈 옵션
+
+세 기능은 각각 켜고 끄며 기본은 모두 꺼짐이다. 다 끄면 기존 환경과 완전히 같다. 예시는 `configs/dqn_ocean_calm_encounter_600k.yaml`.
+
+| 설정 | 켜면 |
+|---|---|
+| `traffic.encounter.enabled` | 무작위 배에 더해, 항로 위에서 만나는 조우 배 1척을 놓는다. `avoid: true`면 마주침과 왼쪽 횡단에서 조우 배도 우현으로 피한다 |
+| `reward.colregs.enabled` | 마주침·오른쪽 횡단 위험 중 우리 배가 좌회전하면 벌점. 위험이 생긴 모든 배를 상대로 따지고 스텝당 한 번만 준다 |
+| `reward.cross_track.enabled` | 항로에서 벗어난 거리에 비례한 벌점(상한 `max_penalty`). 관측 맨 뒤에 이탈 거리 1개가 추가되어 기존 모델과 호환되지 않는다 |
+
+- 위험 중의 이탈 벌점 비율은 `reward.cross_track.risk_weight`(0 = 면제, 1 = 똑같이).
+- 위험 시작은 `cpa_safety_domain_m`·`cpa_time_horizon_s`, 끝은 `reward.collision_risk`가 정한다. 판정은 시작 시점의 것을 끝까지 유지한다.
+- 좌표계상 heading 증가가 **좌현** 회전이다. 기존 `reactive` 배는 주석과 달리 실제로 좌현으로 돈다(기존 결과 보존을 위해 유지).
+
+표와 그림 재생성: `docs/make_encounter_figures.py`
+
+---
+
 ## 12. 보상 튜닝 가이드
 
 가중치를 바꾸기 전에 **`info["reward_breakdown"]`부터 볼 것.** 매 스텝 5개 항(shaping /

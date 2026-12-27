@@ -20,7 +20,8 @@ from typing import Any
 import numpy as np
 
 # reward_breakdown의 항목 순서. ASVOceanEnv._compute_reward가 만드는 키와 일치해야 한다.
-BREAKDOWN_KEYS = ("shaping", "cpa", "seakeeping", "fuel", "terminal")
+# 새 항목은 반드시 뒤에만 추가한다 — 예전 기록은 앞쪽 5열만 갖고 있다.
+BREAKDOWN_KEYS = ("shaping", "cpa", "seakeeping", "fuel", "terminal", "colregs", "cross_track")
 
 # 결과 라벨 — evaluate.py의 판정 규칙과 같은 순서로 매긴다
 OUTCOME_SUCCESS = "성공"
@@ -58,7 +59,7 @@ class EpisodeRecord:
     own: np.ndarray                  # (T, 5)  x, y, heading, u, r
     action: np.ndarray               # (T, 2)  rudder, throttle
     reward: np.ndarray               # (T,)
-    breakdown: np.ndarray            # (T, 5)  BREAKDOWN_KEYS 순서
+    breakdown: np.ndarray            # (T, 7)  BREAKDOWN_KEYS 순서 (예전 기록은 T, 5)
     traffic: np.ndarray              # (T, N, 3)  x, y, heading
     min_obstacle_distance: np.ndarray  # (T,)
     field_step: np.ndarray           # (F,)  각 필드 스냅샷이 속한 스텝
@@ -109,7 +110,8 @@ class EpisodeRecord:
             "traffic": self.traffic[t],
             "action": self.action[t],
             "reward": float(self.reward[t]),
-            "breakdown": dict(zip(BREAKDOWN_KEYS, self.breakdown[t].tolist())),
+            "breakdown": {**dict.fromkeys(BREAKDOWN_KEYS, 0.0),   # 예전 기록에 없는 항목은 0
+                          **dict(zip(BREAKDOWN_KEYS, self.breakdown[t].tolist()))},
             "min_obstacle_distance": float(self.min_obstacle_distance[t]),
             "goal_distance": float(np.hypot(*(self.goal - own[:2]))),
             "current": self.field_current[fi],

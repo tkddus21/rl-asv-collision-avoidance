@@ -79,3 +79,29 @@ def fuel_cost(
     adverse_current = max(-relative_current_along_heading_mps, 0.0)
     cost = throttle_cmd**2 + 0.1 * rudder_cmd**2 + 0.05 * adverse_current
     return -scale * cost
+
+
+def port_turn_penalty(yaw_rate_rad_s: float, max_yaw_rate_rad_s: float, scale: float,
+                      deadband: float = 0.0) -> float:
+    """좌현 회전(yaw_rate > 0)에 비례하는 벌점. 우현 회전이나 직진은 0이다.
+
+    가점이 없으므로 좌우로 반복해서 돌아도 점수를 벌 수 없다. 최대 회두각속도의
+    deadband 비율 이하는 침로 유지용 미세 조타로 보고 벌하지 않는다.
+    """
+    port_turn = min(yaw_rate_rad_s / max(max_yaw_rate_rad_s, 1e-9), 1.0)
+    return -scale * port_turn if port_turn > deadband else 0.0
+
+
+def cross_track_error(pos: np.ndarray, start: np.ndarray, goal: np.ndarray) -> float:
+    """출발점~목적지 직선에서 옆으로 벗어난 거리[m]. 양수 = 항로의 우현 쪽."""
+    route = np.asarray(goal, dtype=float) - np.asarray(start, dtype=float)
+    rel = np.asarray(pos, dtype=float) - np.asarray(start, dtype=float)
+    length = max(float(np.hypot(*route)), 1e-9)
+    return float((rel[0] * route[1] - rel[1] * route[0]) / length)
+
+
+def cross_track_penalty(error_m: float, max_penalty: float, saturation_m: float,
+                        weight: float = 1.0) -> float:
+    """이탈 거리에 비례하고 saturation_m에서 max_penalty로 포화하는 벌점."""
+    penalty = weight * max_penalty * min(abs(error_m) / saturation_m, 1.0)
+    return -penalty if penalty > 0.0 else 0.0
