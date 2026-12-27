@@ -100,6 +100,16 @@ _DEFAULT_COLREGS: dict[str, Any] = {
     "enabled": False,
     "penalty_scale": 1.0,     # 최대 각속도로 좌회전할 때의 스텝당 벌점
     "deadband": 0.1,          # 최대 각속도의 이 비율 이하는 벌하지 않는다
+    # 좌회전을 벌하는 위험 구간을 CPA 벌점과 따로 넓힐 수 있다. None이면 reward의
+    # cpa_safety_domain_m / cpa_time_horizon_s를 그대로 쓴다(기본). 이 값을 주면 충돌 위험
+    # 추적기 전체(판정 고정, 항로 이탈 면제 구간 포함)가 이 기준으로 바뀐다.
+    "risk_enter_dcpa_m": None,
+    "risk_horizon_s": None,
+}
+_DEFAULT_STOP_PENALTY: dict[str, Any] = {
+    "enabled": False,
+    "scale": 0.1,             # 스로틀이 threshold 이하인 스텝마다 받는 벌점
+    "threshold": 0.01,
 }
 _DEFAULT_CROSS_TRACK: dict[str, Any] = {
     "enabled": False,
@@ -208,6 +218,9 @@ class ASVOceanEnv(gym.Env):
             self.reward_cfg.get("colregs"), _DEFAULT_COLREGS, "reward.colregs")
         self.cross_track_cfg = _merged_block(
             self.reward_cfg.get("cross_track"), _DEFAULT_CROSS_TRACK, "reward.cross_track")
+        self.stop_cfg = _merged_block(
+            self.reward_cfg.get("stop_penalty"), _DEFAULT_STOP_PENALTY, "reward.stop_penalty")
+        self._use_stop_penalty = bool(self.stop_cfg["enabled"])
         risk_cfg = _merged_block(
             self.reward_cfg.get("collision_risk"), _DEFAULT_COLLISION_RISK, "reward.collision_risk")
         self._use_encounter = bool(self.encounter_cfg["enabled"])
@@ -216,8 +229,8 @@ class ASVOceanEnv(gym.Env):
         self._risk: CollisionRiskTracker | None = None
         if self._use_encounter or self._use_colregs or self._use_cross_track:
             self._risk = CollisionRiskTracker(
-                enter_dcpa_m=self.reward_cfg["cpa_safety_domain_m"],
-                horizon_s=self.reward_cfg["cpa_time_horizon_s"],
+                enter_dcpa_m=self.colregs_cfg["risk_enter_dcpa_m"] or self.reward_cfg["cpa_safety_domain_m"],
+                horizon_s=self.colregs_cfg["risk_horizon_s"] or self.reward_cfg["cpa_time_horizon_s"],
                 **risk_cfg,
             )
 
@@ -475,6 +488,11 @@ class ASVOceanEnv(gym.Env):
             "shaping": shaping, "cpa": cpa_total, "seakeeping": sea_penalty,
             "fuel": fuel, "terminal": terminal,
         }
+
+        if self._use_stop_penalty:
+            breakdown["stop"] = (-self.stop_cfg["scale"]
+                                 if throttle_cmd <= self.stop_cfg["threshold"] else 0.0)
+            total += breakdown["stop"]
 
         if self._risk is not None:
             self._update_risk(own_pos, own_vel, traffic_pos, traffic_vel)

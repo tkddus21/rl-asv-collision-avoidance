@@ -1,0 +1,53 @@
+"""보상·제어 조정 실험용 설정 생성 (docs/reward_tuning.md 참고).
+
+기준 설정(조우 설정)에 한 번에 하나씩 바꾼 팔(arm)을 만든다. 저장 이름에 팔 이름이 붙는다.
+    python docs/make_tuning_configs.py
+"""
+import copy
+import pathlib
+
+import yaml
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+BASES = {"dqn": "dqn_ocean_calm_encounter_600k", "a2cd": "a2c_ocean_calm_discrete_encounter_600k"}
+
+
+def nostop(cfg):          # 정지 제거: 이산 행동에서 스로틀 0을 뺀다 (기존 nostop 조건과 같은 방식)
+    levels = cfg["env"]["discretize"]["throttle_levels"]
+    cfg["env"]["discretize"]["throttle_levels"] = [x for x in levels if x != 0.0]
+
+
+def stop_penalty(cfg):    # 스로틀 0인 스텝마다 -0.1
+    cfg["env"]["reward"]["stop_penalty"] = {"enabled": True, "scale": 0.1, "threshold": 0.01}
+
+
+def port_x5(cfg):         # 좌회전 벌점 5배
+    cfg["env"]["reward"]["colregs"]["penalty_scale"] = 5.0
+
+
+def wide_risk(cfg):       # 좌회전을 벌하는 위험 구간을 TCPA 120초 -> 300초로 넓힘
+    cfg["env"]["reward"]["colregs"]["risk_horizon_s"] = 300.0
+
+
+ARMS = {"nostop": [nostop], "stoppen": [stop_penalty], "port5": [port_x5], "wide": [wide_risk],
+        # 합친 팔은 단일 팔 결과를 본 뒤 필요한 것만 만든다
+        "port5wide": [port_x5, wide_risk], "port5wide_nostop": [port_x5, wide_risk, nostop],
+        "port5wide_stoppen": [port_x5, wide_risk, stop_penalty]}
+
+if __name__ == "__main__":
+    import sys
+    for algo, base in BASES.items():
+        ref = yaml.safe_load((ROOT / f"configs/{base}.yaml").read_text(encoding="utf-8"))
+        for arm, fns in ARMS.items():
+            if len(sys.argv) > 1 and arm not in sys.argv[1:]:
+                continue
+            cfg = copy.deepcopy(ref)
+            for fn in fns:
+                fn(cfg)
+            name = base.replace("_encounter_600k", f"_encounter_{arm}_600k")
+            for key in ("model_path", "log_dir"):
+                cfg["output"][key] = cfg["output"][key].replace("_encounter_600k", f"_encounter_{arm}_600k")
+            header = f"# {base} + 조정 팔 '{arm}' (docs/make_tuning_configs.py로 생성, docs/reward_tuning.md 참고)\n"
+            out = ROOT / "configs" / f"{name}.yaml"
+            out.write_text(header + yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
+            print("wrote", out.name)

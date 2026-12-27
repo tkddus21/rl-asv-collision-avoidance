@@ -407,3 +407,36 @@ def test_old_five_column_recordings_still_open():
     bd = rec.frame(0)["breakdown"]
     assert set(bd) == set(BREAKDOWN_KEYS)
     assert bd["terminal"] == 1.0 and bd["colregs"] == bd["cross_track"] == 0.0
+
+
+# ------------------------------------------- 보상 조정용 옵션 (기본은 모두 꺼짐)
+
+def test_stop_penalty_is_off_by_default_and_charges_only_zero_throttle():
+    off = _env(n_ships=0)
+    on = _env(reward={"stop_penalty": {"enabled": True, "scale": 0.3}}, n_ships=0)
+    off.reset(seed=0)
+    on.reset(seed=0)
+    _, _, _, _, i_off = off.step(np.array([0.0, 0.0], np.float32))
+    assert "stop" not in i_off["reward_breakdown"]
+    _, r_stop, _, _, i_stop = on.step(np.array([0.0, 0.0], np.float32))
+    assert i_stop["reward_breakdown"]["stop"] == pytest.approx(-0.3)
+    assert r_stop == pytest.approx(sum(i_stop["reward_breakdown"].values()))
+    on.reset(seed=0)
+    _, _, _, _, i_go = on.step(np.array([0.0, 0.5], np.float32))
+    assert i_go["reward_breakdown"]["stop"] == 0.0
+
+
+def test_wider_risk_window_starts_the_encounter_earlier():
+    base = _env({"types": [enc.HEAD_ON]}, COLREGS_ON, n_ships=0)
+    wide = _env({"types": [enc.HEAD_ON]},
+                {"colregs": {**COLREGS_ON["colregs"], "risk_horizon_s": 400.0, "risk_enter_dcpa_m": 100.0}},
+                n_ships=0)
+    first = {}
+    for name, env in (("base", base), ("wide", wide)):
+        env.reset(seed=3)
+        for t in range(400):
+            *_, info = env.step(STRAIGHT)
+            if info["collision_risk_roles"]:
+                first[name] = t
+                break
+    assert first["wide"] < first["base"]

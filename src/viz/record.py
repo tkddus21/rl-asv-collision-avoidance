@@ -21,7 +21,7 @@ import numpy as np
 
 # reward_breakdown의 항목 순서. ASVOceanEnv._compute_reward가 만드는 키와 일치해야 한다.
 # 새 항목은 반드시 뒤에만 추가한다 — 예전 기록은 앞쪽 5열만 갖고 있다.
-BREAKDOWN_KEYS = ("shaping", "cpa", "seakeeping", "fuel", "terminal", "colregs", "cross_track")
+BREAKDOWN_KEYS = ("shaping", "cpa", "seakeeping", "fuel", "terminal", "colregs", "cross_track", "stop")
 
 # 결과 라벨 — evaluate.py의 판정 규칙과 같은 순서로 매긴다
 OUTCOME_SUCCESS = "성공"
@@ -63,7 +63,7 @@ class EpisodeRecord:
     own: np.ndarray                  # (T, 5)  x, y, heading, u, r
     action: np.ndarray               # (T, 2)  rudder, throttle
     reward: np.ndarray               # (T,)
-    breakdown: np.ndarray            # (T, 7)  BREAKDOWN_KEYS 순서 (예전 기록은 T, 5)
+    breakdown: np.ndarray            # (T, 8)  BREAKDOWN_KEYS 순서 (예전 기록은 T, 5)
     traffic: np.ndarray              # (T, N, 3)  x, y, heading
     min_obstacle_distance: np.ndarray  # (T,)
     field_step: np.ndarray           # (F,)  각 필드 스냅샷이 속한 스텝

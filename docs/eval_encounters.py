@@ -12,7 +12,8 @@
   성공   목적지 도착
   충돌   타선박 충돌(좌초는 따로)
   최근접 조우 배와의 최근접 거리 중앙값
-  우현   최근접 시각에 항로의 우현(+)쪽에 있던 판 비율 = 우현으로 피한 비율
+  우현/좌현 변침  충돌 위험 구간 중 시작 침로 대비 15° 이상 돈 방향(더 크게 돈 쪽). 둘 다 아니면 변침 없음,
+         그중 위험 구간 평균 스로틀이 0.5 미만이면 '감속'. 위험 판정이 한 번도 없으면 '위험 없음'
   시간초과 목적지·충돌 없이 시간 초과로 끝난 판 비율
   스로틀0 스로틀 0을 고른 스텝 비율(논문의 정지 비율). 전체와 충돌 위험 구간(위험 판정이 있는 스텝)
   복귀   최근접 150초 뒤 항로에서 100 m 이내인 판 비율
@@ -33,10 +34,24 @@ import numpy as np
 from src.algos import resolve_algo
 from src.envs.ocean import encounter as enc
 from src.envs.ocean.rewards import closest_point_of_approach
+from src.envs.ocean.ship_dynamics import wrap_angle
+
+NEAR_M = 800.0    # 조우 배가 이 거리 안이면 조우 구간으로 본다
+TURN_DEG = 15.0   # 조우 구간(위험 판정 중이거나 조우 배가 800 m 안)의 항로 방위 대비 이만큼 이상 돌아야 '변침'으로 센다
 from src.utils import checkpoint_path, load_config, make_env, resolve_run
 
 LABEL = {enc.HEAD_ON: "마주침", enc.CROSSING_STARBOARD: "오른쪽 횡단",
          enc.CROSSING_PORT: "왼쪽 횡단", enc.OVERTAKING: "추월"}
+
+
+def _turn_class(had_risk, hi, lo):
+    """위험 구간의 변침. heading 증가가 좌현이다(handoff.md). 크기가 더 큰 쪽으로 분류한다."""
+    if not had_risk:
+        return "norisk"
+    lim = np.deg2rad(TURN_DEG)
+    if max(hi, -lo) < lim:
+        return "none"
+    return "port" if hi >= -lo else "starboard"
 
 
 def run_kind(job):
@@ -66,8 +81,9 @@ def run_kind(job):
             rows.append(dict(valid=False, reason="no_ship"))
             continue
         ship = base._traffic.ships[-1]
+        route_bearing = float(np.arctan2(*(base._goal - base._start)[::-1]))
         best, best_k, xte_at_best, done, k = np.inf, 0, 0.0, False, 0
-        thr0, thr0_risk, n_risk, xtes, speeds, prev = 0, 0, 0, [], [], np.array([base._own.x, base._own.y])
+        wins, n_win, dev_hi, dev_lo, thr_risk_sum, thr0, thr0_risk, n_risk, xtes, speeds, prev = {k: [0, 0.0, 0.0, 0.0] for k in ('enc', 'oth')}, 0, 0.0, 0.0, 0.0, 0, 0, 0, [], [], np.array([base._own.x, base._own.y])
         while not done:
             action = np.array([0.0, 1.0], np.float32) if model is None else model.predict(obs, deterministic=True)[0]
             if model is not None and not np.ndim(action):
@@ -85,6 +101,23 @@ def run_kind(job):
             xtes.append(xte)
             speeds.append(np.hypot(*(pos - prev)) / base.dt_s)
             prev = pos
+            others = base._traffic.positions()[:-1]
+            d_oth = float(np.min(np.hypot(*(others - pos).T))) if len(others) else np.inf
+            dh_all = float(wrap_angle(base._own.heading_rad - route_bearing))
+            # 조우 배만: 조우 배가 800 m 안이고 다른 배는 500 m 밖. 다른 배만: 반대
+            for key, inside in (("enc", d < NEAR_M and d_oth >= 500.0), ("oth", d_oth < NEAR_M and d >= NEAR_M)):
+                if inside:
+                    w = wins[key]
+                    w[0] += 1
+                    w[1] = max(w[1], dh_all)
+                    w[2] = min(w[2], dh_all)
+                    w[3] += last["thr"] <= 1e-6
+            if info.get("collision_risk_roles") or d < NEAR_M:
+                # 조우 구간: 위험 판정이 있거나 조우 배가 NEAR_M 안. 항로 방위 대비 침로 이탈
+                n_win += 1
+                thr_risk_sum += last["thr"]
+                dh = float(wrap_angle(base._own.heading_rad - route_bearing))
+                dev_hi, dev_lo = max(dev_hi, dh), min(dev_lo, dh)
             if d < best:
                 best, best_k, xte_at_best = d, k, xte
                 vel = base._own_ground_velocity(base._ocean.query_current(info["agent_pos"]))
@@ -102,7 +135,11 @@ def run_kind(job):
             timeout=not (info.get("reached_goal") or info.get("collision")),
             min_dist=best, starboard=xte_at_best > 0,
             returned=(abs(xtes[after]) < 100.0) if after < len(xtes) else None,
-            mean_speed=float(np.mean(speeds)), thr0=thr0, steps=k, thr0_risk=thr0_risk, n_risk=n_risk))
+            mean_speed=float(np.mean(speeds)), thr0=thr0, steps=k, thr_risk=(thr_risk_sum / n_win if n_win else None),
+            turn=_turn_class(n_win > 0, dev_hi, dev_lo),
+            turn_enc=_turn_class(wins["enc"][0] > 0, wins["enc"][1], wins["enc"][2]),
+            turn_oth=_turn_class(wins["oth"][0] > 0, wins["oth"][1], wins["oth"][2]),
+            thr0_enc=(wins["enc"][3], wins["enc"][0]), thr0_risk=thr0_risk, n_risk=n_risk))
     return kind, policy, rows
 
 
@@ -115,7 +152,14 @@ def summarize(rows):
                 grounded=np.mean([r["grounded"] for r in v]),
                 thr0=sum(r["thr0"] for r in v) / max(1, sum(r["steps"] for r in v)),
                 thr0_risk=sum(r["thr0_risk"] for r in v) / max(1, sum(r["n_risk"] for r in v)), dist=np.median([r["min_dist"] for r in v]),
-                starboard=np.mean([r["starboard"] for r in v]), stop=np.mean([r["timeout"] for r in v]),
+                starboard=np.mean([r["turn"] == "starboard" for r in v]),
+                port=np.mean([r["turn"] == "port" for r in v]),
+                none=np.mean([r["turn"] == "none" for r in v]),
+                **{f"{key}_{c}": np.mean([r[f"turn_{key}"] == c for r in v]) for key in ("enc", "oth")
+                   for c in ("starboard", "port", "none", "norisk")},
+                thr0_enc=sum(r["thr0_enc"][0] for r in v) / max(1, sum(r["thr0_enc"][1] for r in v)),
+                norisk=np.mean([r["turn"] == "norisk" for r in v]),
+                none_slow=np.mean([r["turn"] == "none" and r["thr_risk"] < 0.5 for r in v]), stop=np.mean([r["timeout"] for r in v]),
                 back=(np.mean(ret) if ret else float("nan")), speed=np.mean([r["mean_speed"] for r in v]))
 
 
@@ -139,14 +183,28 @@ def main():
     with ProcessPoolExecutor(a.workers) as pool:
         results = {(k, pol): summarize(r) for k, pol, r in pool.map(run_kind, jobs)}
     print(f"모델: {model_path}   (상황당 {a.n_episodes}판)\n")
-    print("| 상황 | 정책 | 유효 판 | 성공 | 충돌 | 좌초 | 최근접 중앙값 | 우현 회피 | 시간초과 | 스로틀0 전체 | 스로틀0 위험구간 | 150초 뒤 항로 복귀 | 평균 속도 |")
-    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    print("| 상황 | 정책 | 유효 판 | 성공 | 충돌 | 좌초 | 최근접 중앙값 | 우현 변침 | 좌현 변침 | 변침 없음(그중 감속) | 위험 없음 | 시간초과 | 스로틀0 전체 | 스로틀0 위험구간 | 150초 뒤 항로 복귀 | 평균 속도 |")
+    print("|" + "---|" * 16)
     for k in enc.ENCOUNTER_TYPES:
         for pol, name in (("model", "학습 모델"), ("straight", "직진")):
             s = results[(k, pol)]
             print(f"| {LABEL[k]} | {name} | {s['n']} | {s['success']:.0%} | {s['collision']:.0%} | {s['grounded']:.0%} | "
-                  f"{s['dist']:.0f} m | {s['starboard']:.0%} | {s['stop']:.0%} | {s['thr0']:.1%} | {s['thr0_risk']:.1%} | {s['back']:.0%} | {s['speed']:.1f} m/s |")
+                  f"{s['dist']:.0f} m | {s['starboard']:.0%} | {s['port']:.0%} | {s['none']:.0%} ({s['none_slow']:.0%}) | {s['norisk']:.0%} | {s['stop']:.0%} | {s['thr0']:.1%} | {s['thr0_risk']:.1%} | {s['back']:.0%} | {s['speed']:.1f} m/s |")
+    print_split(results)
+
+
+def print_split(results):
+    print("\n조우 배만 / 다른 배만 보았을 때의 변침 (같은 판)")
+    print("조우 배만 = 조우 배가 800 m 안, 다른 배는 500 m 밖인 구간. 다른 배만 = 다른 배가 800 m 안, 조우 배는 밖인 구간.")
+    print("| 상황 | 정책 | [조우 배만] 우현 | 좌현 | 변침없음 | 구간없음 | 스로틀0 | [다른 배만] 우현 | 좌현 | 변침없음 | 구간없음 |")
+    print("|" + "---|" * 11)
+    for k in enc.ENCOUNTER_TYPES:
+        for pol, name in (("model", "학습 모델"), ("straight", "직진")):
+            s = results[(k, pol)]
+            print(f"| {LABEL[k]} | {name} | {s['enc_starboard']:.0%} | {s['enc_port']:.0%} | {s['enc_none']:.0%} | {s['enc_norisk']:.0%} | "
+                  f"{s['thr0_enc']:.1%} | {s['oth_starboard']:.0%} | {s['oth_port']:.0%} | {s['oth_none']:.0%} | {s['oth_norisk']:.0%} |")
 
 
 if __name__ == "__main__":
     main()
+
