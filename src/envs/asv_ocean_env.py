@@ -118,6 +118,21 @@ _DEFAULT_COLREGS: dict[str, Any] = {
     # 스텝마다 받는 벌점(양수, 0이면 끈다). pass_penalty가 지나친 뒤 한 번 주는 희소 신호라면
     # 이쪽은 지나치기 전 매 스텝의 촘촘한 신호다. 예측은 현재 속도 유지(CPA) 기준이다.
     "side_penalty": 0.0,
+    "rudder_lock": None,      # 아래 _DEFAULT_RUDDER_LOCK의 덮어쓰기 (좌현 타 제한)
+}
+# 규칙상 우현으로만 피해야 하는 동안 좌현 타를 막는 제약(벌점이 아니라 행동 제한). 기본은 꺼짐이다.
+# 막는 조건: 충돌 위험이 진행 중(추적기 active)이고 아직 최근접을 지나치지 않았으며(TCPA > 0),
+# 그 배에 고정된 판정이 roles에 들어 있을 때. 위험이 시작되는 시점은 위험 추적기 기준이라
+# reward.colregs.risk_horizon_s를 키우면 제약도 그만큼 일찍 켜진다.
+# 이때 양의 러더(좌현)를 0으로 잘라낸다. 우현 러더와 스로틀은 건드리지 않는다.
+# 다만 우현 앞쪽(정선수 ~ 우현 110도) 안에 위험물이나 다른 배가 override 거리 안에 있으면
+# 제약을 풀어 좌현으로 틀 수 있게 한다(우현으로만 피하다 좌초·충돌하지 않도록).
+_DEFAULT_RUDDER_LOCK: dict[str, Any] = {
+    "enabled": False,
+    "roles": ["head_on", "crossing_give_way"],   # 14조 마주침, 15조 우현 횡단(피할 의무)
+    "override_hazard_m": 200.0,
+    "override_ship_m": 300.0,
+    "override_sector_deg": 110.0,
 }
 _DEFAULT_STOP_PENALTY: dict[str, Any] = {
     "enabled": False,
@@ -238,6 +253,11 @@ class ASVOceanEnv(gym.Env):
         self.stop_cfg = _merged_block(
             self.reward_cfg.get("stop_penalty"), _DEFAULT_STOP_PENALTY, "reward.stop_penalty")
         self._use_stop_penalty = bool(self.stop_cfg["enabled"])
+        self.lock_cfg = _merged_block(
+            self.colregs_cfg["rudder_lock"],
+            _DEFAULT_RUDDER_LOCK, "reward.colregs.rudder_lock")
+        self._use_lock = bool(self.lock_cfg["enabled"])
+        self._lock_roles = frozenset(self.lock_cfg["roles"])
         risk_cfg = _merged_block(
             self.reward_cfg.get("collision_risk"), _DEFAULT_COLLISION_RISK, "reward.collision_risk")
         self._use_encounter = bool(self.encounter_cfg["enabled"])
@@ -247,7 +267,8 @@ class ASVOceanEnv(gym.Env):
         self._prev_tcpa: dict[int, float] = {}
         self._pass_done: set[int] = set()
         self._use_role_obs = bool(self.observation_cfg["include_risk_roles"])
-        if self._use_encounter or self._use_colregs or self._use_cross_track or self._use_role_obs:
+        if (self._use_encounter or self._use_colregs or self._use_cross_track or self._use_role_obs
+                or self._use_lock):
             self._risk = CollisionRiskTracker(
                 enter_dcpa_m=self.colregs_cfg["risk_enter_dcpa_m"] or self.reward_cfg["cpa_safety_domain_m"],
                 horizon_s=self.colregs_cfg["risk_horizon_s"] or self.reward_cfg["cpa_time_horizon_s"],
@@ -400,6 +421,12 @@ class ASVOceanEnv(gym.Env):
         wind_uv = self._ocean.query_wind(pos)
         wave_hs, wave_dir = self._ocean.query_wave(pos)
 
+        rudder_locked, lock_state = False, 0
+        if self._use_lock:
+            lock_state = self._lock_state(pos, self._own_ground_velocity(current_uv))
+            if lock_state == 1 and rudder_cmd > 0.0:
+                rudder_locked, rudder_cmd = True, 0.0
+
         self._own, _physics_info = step_ship(
             self._own, rudder_cmd, throttle_cmd, self.ship_params,
             current_uv, wind_uv, wave_hs, wave_dir, self.dt_s,
@@ -446,6 +473,8 @@ class ASVOceanEnv(gym.Env):
         info["grounded"] = grounded
         info["reached_goal"] = bool(reached_goal)
         info["reward_breakdown"] = breakdown
+        info["rudder_locked"] = rudder_locked
+        info["lock_state"] = lock_state      # 0 해당 없음, 1 좌현 타 제한 중, 2 제한 대상이지만 예외로 풀림
         finite_dists = [d for d in (min_ship_dist, min_hazard_dist) if np.isfinite(d)]
         info["min_obstacle_distance"] = min(finite_dists) if finite_dists else float("inf")
 
@@ -459,6 +488,50 @@ class ASVOceanEnv(gym.Env):
 
     def _cross_track_error(self) -> float:
         return cross_track_error(np.array([self._own.x, self._own.y]), self._start, self._goal)
+
+    def _port_turn_locked(self, own_pos: np.ndarray, own_vel: np.ndarray) -> bool:
+        """지금 좌현 타를 막아야 하는가(진행 중인 위험 + 최근접 전 + 해당 판정, 우현 앞 장애물 없음)."""
+        return self._lock_state(own_pos, own_vel) == 1
+
+    def _lock_state(self, own_pos: np.ndarray, own_vel: np.ndarray) -> int:
+        """0 = 제한 대상 아님, 1 = 좌현 타 제한 중, 2 = 제한 대상이지만 우현 앞 장애물 때문에 예외로 풀림."""
+        if self._risk is None or len(self._traffic.ships) == 0:
+            return 0
+        traffic_pos = self._traffic.positions()
+        traffic_vel = self._traffic.velocities()
+        active = self._risk.active_roles()
+        locked_ids = []
+        for i, role in active.items():
+            if role not in self._lock_roles or i >= len(traffic_pos):
+                continue
+            _, tcpa = closest_point_of_approach(own_pos, own_vel, traffic_pos[i], traffic_vel[i])
+            if tcpa > 0.0:
+                locked_ids.append(i)
+        if not locked_ids:
+            return 0
+        return 2 if self._starboard_blocked(own_pos, traffic_pos, set(locked_ids)) else 1
+
+    def _starboard_blocked(self, own_pos: np.ndarray, traffic_pos: np.ndarray, skip: set[int]) -> bool:
+        """우현 앞쪽 부채꼴에 위험물이나 (피해야 할 배가 아닌) 다른 배가 가까이 있는가."""
+        lock = self.lock_cfg
+        sector = float(np.deg2rad(lock["override_sector_deg"]))
+
+        def starboard_side(point: np.ndarray) -> bool:
+            off = point - own_pos
+            bearing = float(wrap_angle(np.arctan2(off[1], off[0]) - self._own.heading_rad))
+            return -sector <= bearing <= 0.0
+
+        if len(self._hazards) > 0:
+            d = np.hypot(*(self._hazards - own_pos).T)
+            for k in np.flatnonzero(d < lock["override_hazard_m"]):
+                if starboard_side(self._hazards[k]):
+                    return True
+        for i in range(len(traffic_pos)):
+            if i in skip:
+                continue
+            if np.hypot(*(traffic_pos[i] - own_pos)) < lock["override_ship_m"] and starboard_side(traffic_pos[i]):
+                return True
+        return False
 
     def _update_risk(self, own_pos, own_vel, traffic_pos, traffic_vel) -> None:
         for i, ship in enumerate(self._traffic.ships):

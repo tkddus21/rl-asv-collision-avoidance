@@ -1,0 +1,85 @@
+Using cpu device
+Wrapping the env in a DummyVecEnv.
+Logging to results/logs/dqn_ocean_calm_encounter_wide_roles_stoppen_600k_s8/dqn_ocean_calm_encounter_wide_roles_stoppen_600k_s8_1
+----------------------------------
+| rollout/            |          |
+|    ep_len_mean      | 376      |
+|    ep_rew_mean      | -252     |
+|    exploration_rate | 0.985    |
+| time/               |          |
+|    episodes         | 4        |
+|    fps              | 317      |
+|    time_elapsed     | 4        |
+|    total_timesteps  | 1505     |
+----------------------------------
+----------------------------------
+| rollout/            |          |
+|    ep_len_mean      | 474      |
+|    ep_rew_mean      | -202     |
+|    exploration_rate | 0.962    |
+| time/               |          |
+|    episodes         | 8        |
+|    fps              | 328      |
+|    time_elapsed     | 11       |
+|    total_timesteps  | 3789     |
+----------------------------------
+----------------------------------
+| rollout/            |          |
+|    ep_len_mean      | 442      |
+|    ep_rew_mean      | -176     |
+|    exploration_rate | 0.947    |
+| time/               |          |
+|    episodes         | 12       |
+|    fps              | 320      |
+|    time_elapsed     | 16       |
+|    total_timesteps  | 5310     |
+| train/              |          |
+|    learning_rate    | 0.0003   |
+|    loss             | 0.0837   |
+|    n_updates        | 77       |
+----------------------------------
+----------------------------------
+| rollout/            |          |
+|    ep_len_mean      | 454      |
+|    ep_rew_mean      | -181     |
+|    exploration_rate | 0.927    |
+| time/               |          |
+|    episodes         | 16       |
+|    fps              | 301      |
+|    time_elapsed     | 24       |
+|    total_timesteps  | 7271     |
+| train/              |          |
+|    learning_rate    | 0.0003   |
+|    loss             | 0.411    |
+|    n_updates        | 567      |
+----------------------------------
+----------------------------------
+| rollout/            |          |
+|    ep_len_mean      | 448      |
+|    ep_rew_mean      | -198     |
+|    exploration_rate | 0.91     |
+| time/               |          |
+|    episodes         | 20       |
+|    fps              | 290      |
+|    time_elapsed     | 30       |
+|    total_timesteps  | 8950     |
+| train/              |          |
+|    learning_rate    | 0.0003   |
+|    loss             | 0.403    |
+|    n_updates        | 987      |
+----------------------------------
+----------------------------------
+| rollout/            |          |
+|    ep_len_mean      | 448      |
+|    ep_rew_mean      | -178     |
+|    exploration_rate | 0.893    |
+| time/               |          |
+|    episodes         | 24       |
+|    fps              | 283      |
+|    time_elapsed     | 37       |
+|    total_timesteps  | 10740    |
+| train/              |          |
+|    learning_rate    | 0.0003   |
+|    loss             | 0.407    |
+|    n_updates        | 1434     |
+----------------------------------

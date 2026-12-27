@@ -85,6 +85,7 @@ def run_kind(job):
         route_bearing = float(np.arctan2(*(base._goal - base._start)[::-1]))
         best, best_k, xte_at_best, done, k = np.inf, 0, 0.0, False, 0
         side_port, astern, risk_h0, first_turn, risk_port, risk_steps = None, None, None, None, 0, 0
+        lock_on, lock_exc = 0, 0
         wins, n_win, dev_hi, dev_lo, thr_risk_sum, thr0, thr0_risk, n_risk, xtes, speeds, prev = {k: [0, 0.0, 0.0, 0.0] for k in ('enc', 'oth')}, 0, 0.0, 0.0, 0.0, 0, 0, 0, [], [], np.array([base._own.x, base._own.y])
         while not done:
             action = np.array([0.0, 1.0], np.float32) if model is None else model.predict(obs, deterministic=True)[0]
@@ -94,6 +95,8 @@ def run_kind(job):
             done = terminated or truncated
             stopped = last["thr"] <= 1e-6
             thr0 += stopped
+            lock_on += info.get('lock_state', 0) > 0
+            lock_exc += info.get('lock_state', 0) == 2
             if info.get("collision_risk_roles"):
                 n_risk += 1
                 thr0_risk += stopped
@@ -158,7 +161,8 @@ def run_kind(job):
             turn=_turn_class(n_win > 0, dev_hi, dev_lo),
             turn_enc=_turn_class(wins["enc"][0] > 0, wins["enc"][1], wins["enc"][2]),
             turn_oth=_turn_class(wins["oth"][0] > 0, wins["oth"][1], wins["oth"][2]),
-            thr0_enc=(wins["enc"][3], wins["enc"][0]), thr0_risk=thr0_risk, n_risk=n_risk))
+            thr0_enc=(wins["enc"][3], wins["enc"][0]), thr0_risk=thr0_risk, n_risk=n_risk,
+            lock_on=lock_on, lock_exc=lock_exc))
     return kind, policy, rows
 
 
@@ -194,6 +198,8 @@ def summarize(rows):
                 none=np.mean([r["turn"] == "none" for r in v]),
                 **{f"{key}_{c}": np.mean([r[f"turn_{key}"] == c for r in v]) for key in ("enc", "oth")
                    for c in ("starboard", "port", "none", "norisk")},
+                lock_on_share=sum(r["lock_on"] for r in v) / max(1, sum(r["steps"] for r in v)),
+                lock_exc_share=sum(r["lock_exc"] for r in v) / max(1, sum(r["lock_on"] for r in v)),
                 thr0_enc=sum(r["thr0_enc"][0] for r in v) / max(1, sum(r["thr0_enc"][1] for r in v)),
                 norisk=np.mean([r["turn"] == "norisk" for r in v]),
                 none_slow=np.mean([r["turn"] == "none" and r["thr_risk"] < 0.5 for r in v]), stop=np.mean([r["timeout"] for r in v]),
@@ -247,6 +253,13 @@ def print_compliance(results):
             s = results[(k, pol)]
             print(f"| {LABEL[k]} | {name} | {s['c_n_all']:.0f} | {s['c_unjudged']:.0%} | {s['c_port_side']:.0%} | {s['c_astern']:.0%} | "
                   f"{s['c_ft_starboard']:.0%} | {s['c_ft_port']:.0%} | {s['c_ft_none']:.0%} | {s['c_ft_norisk']:.0%} | {s['c_risk_port_share']:.0%} |")
+
+
+    if any(results[(k, "model")]["lock_on_share"] > 0 for k in enc.ENCOUNTER_TYPES):
+        print("\n좌현 타 제한: 제한 대상 스텝 비율 / 그중 우현 앞 장애물 예외로 풀린 비율 (학습 모델)")
+        for k in enc.ENCOUNTER_TYPES:
+            s = results[(k, "model")]
+            print(f"- {LABEL[k]}: {s['lock_on_share']:.1%} / {s['lock_exc_share']:.1%}")
 
 
 def print_split(results):

@@ -545,3 +545,104 @@ def test_side_penalty_is_dense_and_only_hits_the_wrong_predicted_side():
         starboard, _ = total(kind, -1)
         port, port_hits = total(kind, +1)
         assert port < starboard <= 0.0 and port_hits > 5     # 좌현으로 피하면 여러 스텝에 걸쳐 벌점
+
+
+# ------------------------------------------------------- 좌현 타 제한(우현 회피 강제)
+
+def _lock_env(kind, lock=True, **lock_kw):
+    colregs = {"enabled": True, "risk_horizon_s": 300.0}
+    if lock:
+        colregs["rudder_lock"] = {"enabled": True, **lock_kw}
+    return _env(encounter={"types": [kind], "avoid": False}, reward={"colregs": colregs}, n_ships=0)
+
+
+def _run_until_risk(env, seed, max_steps=1500):
+    env.reset(seed=seed)
+    for t in range(max_steps):
+        _, _, term, trunc, info = env.step(STRAIGHT * np.array([0.0, 1.0]))
+        if env._risk.active_roles():
+            return t
+        if term or trunc:
+            break
+    return None
+
+
+def test_rudder_lock_is_off_by_default():
+    env = _lock_env(enc.HEAD_ON, lock=False)
+    env.reset(seed=0)
+    _, _, _, _, info = env.step(np.array([1.0, 1.0], dtype=np.float32))
+    assert info["rudder_locked"] is False
+    assert env._own.r_rad_s > 0.0                      # 좌현 타가 그대로 먹는다
+
+
+@pytest.mark.parametrize("kind", [enc.HEAD_ON, enc.CROSSING_STARBOARD])
+def test_rudder_lock_blocks_port_but_not_starboard_while_giving_way(kind):
+    env = _lock_env(kind)
+    assert _run_until_risk(env, 0) is not None
+    heading, r0 = env._own.heading_rad, env._own.r_rad_s
+    _, _, _, _, info = env.step(np.array([1.0, 1.0], dtype=np.float32))     # 좌현 최대
+    assert info["rudder_locked"] is True
+    assert env._own.r_rad_s <= r0 + 1e-9               # 좌현 타가 막혀 좌회전이 커지지 않는다
+    _, _, _, _, info = env.step(np.array([-1.0, 1.0], dtype=np.float32))    # 우현은 허용
+    assert info["rudder_locked"] is False
+    assert env._own.r_rad_s < r0
+
+
+def test_rudder_lock_does_not_apply_to_overtaking_or_before_risk():
+    env = _lock_env(enc.OVERTAKING)
+    env.reset(seed=0)
+    _, _, _, _, info = env.step(np.array([1.0, 1.0], dtype=np.float32))
+    assert info["rudder_locked"] is False              # 위험 시작 전
+    for _ in range(600):
+        _, _, term, trunc, info = env.step(np.array([1.0, 1.0], dtype=np.float32))
+        assert info["rudder_locked"] is False          # 추월은 방향 제한이 없다
+        if term or trunc:
+            break
+
+
+def test_rudder_lock_releases_after_passing_so_the_ship_can_return_to_route():
+    env = _lock_env(enc.HEAD_ON)
+    assert _run_until_risk(env, 0) is not None
+    locked_seen, released_after = False, False
+    for _ in range(1500):
+        _, _, term, trunc, info = env.step(np.array([-0.3, 1.0], dtype=np.float32))
+        probe = env._port_turn_locked(np.array([env._own.x, env._own.y]),
+                                      env._own_ground_velocity(env._ocean.query_current(np.array([env._own.x, env._own.y]))))
+        locked_seen |= probe
+        if locked_seen and not probe:
+            released_after = True
+            break
+        if term or trunc:
+            break
+    assert locked_seen and released_after
+
+
+def test_rudder_lock_yields_to_a_hazard_on_the_starboard_bow():
+    env = _lock_env(enc.HEAD_ON)
+    assert _run_until_risk(env, 0) is not None
+    own = np.array([env._own.x, env._own.y])
+    h = env._own.heading_rad - np.deg2rad(40.0)        # 우현 앞쪽 40도
+    env._hazards = np.array([own + 100.0 * np.array([np.cos(h), np.sin(h)])])
+    _, _, _, _, info = env.step(np.array([1.0, 1.0], dtype=np.float32))
+    assert info["rudder_locked"] is False              # 우현이 막혀 있으면 좌현을 허용
+    env._hazards = np.array([own - 100.0 * np.array([np.cos(h), np.sin(h)])])     # 반대쪽(좌현 뒤)
+    assert env._port_turn_locked(own, env._own_ground_velocity(np.zeros(2))) in (True, False)
+
+
+def test_rudder_lock_rejects_unknown_keys():
+    with pytest.raises(ValueError):
+        _env(encounter={"types": [enc.HEAD_ON]}, reward={"colregs": {"enabled": True,
+             "rudder_lock": {"enabled": True, "bogus": 1}}})
+
+
+def test_lock_state_reports_exception_separately_from_lock():
+    env = _lock_env(enc.HEAD_ON)
+    assert _run_until_risk(env, 0) is not None
+    own = np.array([env._own.x, env._own.y])
+    vel = env._own_ground_velocity(np.zeros(2))
+    assert env._lock_state(own, vel) == 1
+    h = env._own.heading_rad - np.deg2rad(40.0)
+    env._hazards = np.array([own + 100.0 * np.array([np.cos(h), np.sin(h)])])
+    assert env._lock_state(own, vel) == 2
+    _, _, _, _, info = env.step(np.array([1.0, 1.0], dtype=np.float32))
+    assert info["lock_state"] == 2 and info["rudder_locked"] is False

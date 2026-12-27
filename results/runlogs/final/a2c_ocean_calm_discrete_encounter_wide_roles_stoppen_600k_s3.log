@@ -1,0 +1,88 @@
+Using cpu device
+Wrapping the env in a DummyVecEnv.
+Logging to results/logs/a2c_ocean_calm_discrete_encounter_wide_roles_stoppen_600k_s3/a2c_ocean_calm_discrete_encounter_wide_roles_stoppen_600k_s3_1
+--------------------------------------
+| rollout/              |            |
+|    ep_len_mean        | 485        |
+|    ep_rew_mean        | -150       |
+| time/                 |            |
+|    fps                | 260        |
+|    iterations         | 100        |
+|    time_elapsed       | 12         |
+|    total_timesteps    | 3200       |
+| train/                |            |
+|    entropy_loss       | -3.02      |
+|    explained_variance | 0.16809589 |
+|    learning_rate      | 0.0003     |
+|    n_updates          | 99         |
+|    policy_loss        | -0.282     |
+|    value_loss         | 0.0139     |
+--------------------------------------
+--------------------------------------
+| rollout/              |            |
+|    ep_len_mean        | 490        |
+|    ep_rew_mean        | -147       |
+| time/                 |            |
+|    fps                | 275        |
+|    iterations         | 200        |
+|    time_elapsed       | 23         |
+|    total_timesteps    | 6400       |
+| train/                |            |
+|    entropy_loss       | -2.99      |
+|    explained_variance | -0.7754277 |
+|    learning_rate      | 0.0003     |
+|    n_updates          | 199        |
+|    policy_loss        | -0.354     |
+|    value_loss         | 0.0204     |
+--------------------------------------
+---------------------------------------
+| rollout/              |             |
+|    ep_len_mean        | 516         |
+|    ep_rew_mean        | -145        |
+| time/                 |             |
+|    fps                | 319         |
+|    iterations         | 300         |
+|    time_elapsed       | 30          |
+|    total_timesteps    | 9600        |
+| train/                |             |
+|    entropy_loss       | -2.97       |
+|    explained_variance | -0.32501853 |
+|    learning_rate      | 0.0003      |
+|    n_updates          | 299         |
+|    policy_loss        | -1.45       |
+|    value_loss         | 0.399       |
+---------------------------------------
+-------------------------------------
+| rollout/              |           |
+|    ep_len_mean        | 456       |
+|    ep_rew_mean        | -172      |
+| time/                 |           |
+|    fps                | 345       |
+|    iterations         | 400       |
+|    time_elapsed       | 37        |
+|    total_timesteps    | 12800     |
+| train/                |           |
+|    entropy_loss       | -2.88     |
+|    explained_variance | 0.4655869 |
+|    learning_rate      | 0.0003    |
+|    n_updates          | 399       |
+|    policy_loss        | 0.823     |
+|    value_loss         | 0.111     |
+-------------------------------------
+--------------------------------------
+| rollout/              |            |
+|    ep_len_mean        | 447        |
+|    ep_rew_mean        | -201       |
+| time/                 |            |
+|    fps                | 363        |
+|    iterations         | 500        |
+|    time_elapsed       | 44         |
+|    total_timesteps    | 16000      |
+| train/                |            |
+|    entropy_loss       | -2.84      |
+|    explained_variance | 0.38654625 |
+|    learning_rate      | 0.0003     |
+|    n_updates          | 499        |
+|    policy_loss        | 1.87       |
+|    value_loss         | 0.494      |
+--------------------------------------
