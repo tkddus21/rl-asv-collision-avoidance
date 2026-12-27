@@ -172,6 +172,7 @@ def main():
     p.add_argument("--n-episodes", type=int, default=50)
     p.add_argument("--seed-start", type=int, default=0,
                    help="평가 판 시드 시작값. 보상 조정용 평가는 최종 평가(0~49)와 안 겹치게 1000 등을 준다")
+    p.add_argument("--json", default=None, help="요약을 JSON으로도 저장")
     p.add_argument("--workers", type=int, default=8)
     a = p.parse_args()
     config = load_config(a.config)
@@ -191,6 +192,10 @@ def main():
             print(f"| {LABEL[k]} | {name} | {s['n']} | {s['success']:.0%} | {s['collision']:.0%} | {s['grounded']:.0%} | "
                   f"{s['dist']:.0f} m | {s['starboard']:.0%} | {s['port']:.0%} | {s['none']:.0%} ({s['none_slow']:.0%}) | {s['norisk']:.0%} | {s['stop']:.0%} | {s['thr0']:.1%} | {s['thr0_risk']:.1%} | {s['back']:.0%} | {s['speed']:.1f} m/s |")
     print_split(results)
+    if a.json:
+        import json
+        out = {f"{k}|{pol}": {m: float(v) for m, v in sm.items()} for (k, pol), sm in results.items()}
+        pathlib.Path(a.json).write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 def print_split(results):
