@@ -109,6 +109,14 @@ class CollisionRiskTracker:
         if track.clear_s >= self.clear_time_s:
             track.active = False
 
+    def role_of(self, ship_id: int) -> str | None:
+        """그 배에 고정된 판정(위험이 한 번도 시작되지 않았거나 조우가 끝났으면 None).
+
+        위험이 이미 끝난 뒤(멀리 피한 뒤)에도 지나치기 전까지는 판정이 남아 있다.
+        """
+        track = self._tracks.get(ship_id)
+        return track.role if track is not None and track.role != NO_ENCOUNTER else None
+
     def active_roles(self) -> dict[int, str]:
         """지금 충돌 위험이 있는 배와 고정된 판정."""
         return {i: t.role for i, t in self._tracks.items() if t.active}

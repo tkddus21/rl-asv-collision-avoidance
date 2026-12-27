@@ -455,3 +455,57 @@ def test_risk_role_observation_adds_four_flags_and_marks_the_active_role():
             break
     assert (1.0, 0.0, 0.0, 0.0) in seen          # 마주침 판정이 첫 번째 칸에 켜진다
     assert tuple(env.reset(seed=3)[0][-4:]) == (0.0, 0.0, 0.0, 0.0)
+
+
+def _pass_total(kind, sign, seeds=range(12)):
+    """sign=-1이면 30스텝 우현으로 틀었다가 되돌아오고, +1이면 좌현으로 한다."""
+    env = _env({"types": [kind], "avoid": False}, {"colregs": {"enabled": True, "pass_penalty": 10.0}})
+    total, episodes = 0.0, 0
+    for seed in seeds:
+        env.reset(seed=seed)
+        got = 0.0
+        for t in range(300):
+            rudder = sign * 0.5 if t < 30 else (-sign * 0.5 if t < 55 else 0.0)
+            _, _, term, trunc, info = env.step(np.array([rudder, 1.0], np.float32))
+            got += info["reward_breakdown"]["pass"]
+            if term or trunc:
+                break
+        total += got
+        episodes += got < 0.0
+        assert got in (0.0, -10.0)          # 상대 한 척당 한 번만, 이 판에는 위험 배가 하나뿐이다
+    return total, episodes
+
+
+@pytest.mark.parametrize("kind", [enc.HEAD_ON, enc.CROSSING_STARBOARD])
+def test_pass_penalty_hits_the_wrong_side_only_and_only_once_per_encounter(kind):
+    starboard, _ = _pass_total(kind, -1)
+    port, port_episodes = _pass_total(kind, +1)
+    assert starboard == 0.0                  # 규칙대로 우현으로 피하면 벌점이 없다
+    assert port_episodes >= 3 and port == -10.0 * port_episodes
+
+
+def test_pass_penalty_is_off_by_default():
+    env = _env({"types": [enc.HEAD_ON]}, COLREGS_ON)
+    env.reset(seed=0)
+    *_, info = env.step(STRAIGHT)
+    assert "pass" not in info["reward_breakdown"]
+
+
+def test_stop_penalty_can_be_limited_to_steps_without_risk():
+    env = _env({"types": [enc.HEAD_ON]},
+               {**COLREGS_ON, "stop_penalty": {"enabled": True, "scale": 0.3, "only_without_risk": True}})
+    env.reset(seed=3)
+    saw_risk = saw_free = False
+    for _ in range(400):
+        *_, info = env.step(STRAIGHT)
+        risk, stop = bool(info["collision_risk_roles"]), info["reward_breakdown"]["stop"]
+        assert stop == 0.0                                  # 전속이라 정지 벌점은 없다
+        saw_risk |= risk
+        saw_free |= not risk
+        if saw_risk:
+            break
+    env.reset(seed=3)
+    for _ in range(400):
+        *_, info = env.step(np.array([0.0, 0.0], np.float32))
+        stop = info["reward_breakdown"]["stop"]
+        assert stop == (0.0 if info["collision_risk_roles"] else -0.3)

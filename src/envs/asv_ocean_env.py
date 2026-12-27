@@ -110,11 +110,17 @@ _DEFAULT_COLREGS: dict[str, Any] = {
     # 추적기 전체(판정 고정, 항로 이탈 면제 구간 포함)가 이 기준으로 바뀐다.
     "risk_enter_dcpa_m": None,
     "risk_horizon_s": None,
+    # 마주침·피할 의무 횡단에서 규칙과 반대쪽으로 지나쳤을 때 최근접을 지나는 순간 한 번만 받는 벌점
+    # (양수로 적는다. 0이면 끈다). 마주침은 상대를 내 우현에 두고 지난 경우, 횡단은 상대의 앞을
+    # 가로지른 경우가 해당한다.
+    "pass_penalty": 0.0,
 }
 _DEFAULT_STOP_PENALTY: dict[str, Any] = {
     "enabled": False,
     "scale": 0.1,             # 스로틀이 threshold 이하인 스텝마다 받는 벌점
     "threshold": 0.01,
+    # True면 충돌 위험 판정이 없는 스텝에서만 벌한다. 위험할 때의 감속은 규칙상 허용되는 회피다.
+    "only_without_risk": False,
 }
 _DEFAULT_CROSS_TRACK: dict[str, Any] = {
     "enabled": False,
@@ -232,6 +238,8 @@ class ASVOceanEnv(gym.Env):
         self._use_colregs = bool(self.colregs_cfg["enabled"])
         self._use_cross_track = bool(self.cross_track_cfg["enabled"])
         self._risk: CollisionRiskTracker | None = None
+        self._prev_tcpa: dict[int, float] = {}
+        self._pass_done: set[int] = set()
         self._use_role_obs = bool(self.observation_cfg["include_risk_roles"])
         if self._use_encounter or self._use_colregs or self._use_cross_track or self._use_role_obs:
             self._risk = CollisionRiskTracker(
@@ -335,6 +343,7 @@ class ASVOceanEnv(gym.Env):
         self._traffic.reset(exclude_zones=exclude)
         if self._risk is not None:
             self._risk.reset()
+        self._prev_tcpa, self._pass_done = {}, set()
         if self._use_encounter:
             self._add_encounter_ship(heading0)
 
@@ -456,6 +465,28 @@ class ASVOceanEnv(gym.Env):
             bearing = float(np.arctan2(y - own_pos[1], x - own_pos[0])) - self._own.heading_rad
             self._risk.update(i, dcpa, tcpa, bearing, ship.heading_rad - self._own.heading_rad, self.dt_s)
 
+    def _pass_penalty(self, own_pos, own_vel, traffic_pos, traffic_vel) -> float:
+        """최근접을 지나는 순간(TCPA가 양수에서 0 이하로) 규칙과 반대쪽이면 한 번만 벌한다."""
+        total = 0.0
+        for i, ship in enumerate(self._traffic.ships):
+            _, tcpa = closest_point_of_approach(own_pos, own_vel, traffic_pos[i], traffic_vel[i])
+            prev, self._prev_tcpa[i] = self._prev_tcpa.get(i), tcpa
+            role = self._risk.role_of(i)
+            if role not in (HEAD_ON, CROSSING_GIVE_WAY) or i in self._pass_done:
+                continue
+            if prev is None or not (prev > 0.0 >= tcpa):
+                continue
+            self._pass_done.add(i)
+            offset = traffic_pos[i] - own_pos
+            if role == HEAD_ON:
+                bearing = float(wrap_angle(np.arctan2(offset[1], offset[0]) - self._own.heading_rad))
+                wrong = bearing < 0.0                      # 상대가 내 우현 쪽: 우현 대 우현
+            else:
+                wrong = float(np.dot(-offset, [np.cos(ship.heading_rad), np.sin(ship.heading_rad)])) > 0.0
+            if wrong:
+                total -= self.colregs_cfg["pass_penalty"]
+        return total
+
     def _compute_reward(
         self, dist_to_goal, traffic_pos, wave_hs, rudder_cmd, throttle_cmd,
         current_uv, reached_goal, collision, grounded,
@@ -496,14 +527,20 @@ class ASVOceanEnv(gym.Env):
             "fuel": fuel, "terminal": terminal,
         }
 
-        if self._use_stop_penalty:
-            breakdown["stop"] = (-self.stop_cfg["scale"]
-                                 if throttle_cmd <= self.stop_cfg["threshold"] else 0.0)
+        stopped = throttle_cmd <= self.stop_cfg["threshold"]
+        if self._use_stop_penalty and not (self.stop_cfg["only_without_risk"] and self._risk is not None):
+            breakdown["stop"] = -self.stop_cfg["scale"] if stopped else 0.0
             total += breakdown["stop"]
 
         if self._risk is not None:
             self._update_risk(own_pos, own_vel, traffic_pos, traffic_vel)
             roles = list(self._risk.active_roles().values())
+            if self._use_stop_penalty and self.stop_cfg["only_without_risk"]:
+                breakdown["stop"] = -self.stop_cfg["scale"] if (stopped and not roles) else 0.0
+                total += breakdown["stop"]
+            if self.colregs_cfg["pass_penalty"] > 0.0:
+                breakdown["pass"] = self._pass_penalty(own_pos, own_vel, traffic_pos, traffic_vel)
+                total += breakdown["pass"]
             if self._use_colregs:
                 # 해당하는 배가 여러 척이어도 스텝당 한 번만 벌한다
                 forbidden = any(role in NO_PORT_TURN_ROLES for role in roles)

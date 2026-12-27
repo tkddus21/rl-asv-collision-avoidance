@@ -33,12 +33,24 @@ def roles_obs(cfg):       # 관측에 현재 충돌 위험 판정 4개를 붙인
     cfg["env"].setdefault("observation", {})["include_risk_roles"] = True
 
 
+def pass_pen(cfg):        # 규칙과 반대쪽으로 지나친 순간 한 번 -10 (마주침: 우현 대 우현, 횡단: 상대 앞을 가로지름)
+    cfg["env"]["reward"]["colregs"]["pass_penalty"] = 10.0
+
+
+def stop_norisk(cfg):     # 위험 판정이 없을 때만 스로틀 0에 -0.1
+    cfg["env"]["reward"]["stop_penalty"] = {"enabled": True, "scale": 0.1, "threshold": 0.01,
+                                            "only_without_risk": True}
+
+
 def plain_enc(cfg):       # 조우 배만 켜고 새 벌점은 모두 끈다 (관측 72개, 기존 보상과 같음)
     cfg["env"]["reward"]["colregs"]["enabled"] = False
     cfg["env"]["reward"]["cross_track"]["enabled"] = False
 
 
-ARMS = {"wide_nostop": [wide_risk, nostop], "wide_stoppen": [wide_risk, stop_penalty],
+ARMS = {"wide_pass": [wide_risk, pass_pen], "wide_pass_stopnr": [wide_risk, pass_pen, stop_norisk],
+        "wide_roles_pass": [wide_risk, roles_obs, pass_pen],
+        "wide_roles_pass_stopnr": [wide_risk, roles_obs, pass_pen, stop_norisk],
+        "wide_stopnr": [wide_risk, stop_norisk], "wide_nostop": [wide_risk, nostop], "wide_stoppen": [wide_risk, stop_penalty],
         "wide_roles": [wide_risk, roles_obs], "wide_roles_stoppen": [wide_risk, roles_obs, stop_penalty],
         "plain": [plain_enc], "nostop": [nostop], "stoppen": [stop_penalty], "port5": [port_x5], "wide": [wide_risk],
         # 합친 팔은 단일 팔 결과를 본 뒤 필요한 것만 만든다
