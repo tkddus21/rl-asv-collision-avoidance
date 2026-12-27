@@ -121,6 +121,8 @@ _DEFAULT_STOP_PENALTY: dict[str, Any] = {
     "threshold": 0.01,
     # True면 충돌 위험 판정이 없는 스텝에서만 벌한다. 위험할 때의 감속은 규칙상 허용되는 회피다.
     "only_without_risk": False,
+    # only_without_risk가 True일 때 위험 중의 스텝당 벌점(기본 0 = 면제). 위험 중에도 약하게 벌한다.
+    "scale_in_risk": 0.0,
 }
 _DEFAULT_CROSS_TRACK: dict[str, Any] = {
     "enabled": False,
@@ -536,7 +538,8 @@ class ASVOceanEnv(gym.Env):
             self._update_risk(own_pos, own_vel, traffic_pos, traffic_vel)
             roles = list(self._risk.active_roles().values())
             if self._use_stop_penalty and self.stop_cfg["only_without_risk"]:
-                breakdown["stop"] = -self.stop_cfg["scale"] if (stopped and not roles) else 0.0
+                breakdown["stop"] = (-(self.stop_cfg["scale_in_risk"] if roles else self.stop_cfg["scale"])
+                                     if stopped else 0.0)
                 total += breakdown["stop"]
             if self.colregs_cfg["pass_penalty"] > 0.0:
                 breakdown["pass"] = self._pass_penalty(own_pos, own_vel, traffic_pos, traffic_vel)

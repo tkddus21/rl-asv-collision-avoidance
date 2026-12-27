@@ -42,12 +42,41 @@ def stop_norisk(cfg):     # 위험 판정이 없을 때만 스로틀 0에 -0.1
                                             "only_without_risk": True}
 
 
+def risk_stop_half(cfg):  # 위험 중에도 정지에 -0.05 (위험 밖은 -0.1)
+    cfg["env"]["reward"]["stop_penalty"]["scale_in_risk"] = 0.05
+
+
+def pass30(cfg):
+    cfg["env"]["reward"]["colregs"]["pass_penalty"] = 30.0
+
+
+def long12(cfg):          # 학습량 2배 (1.2M). 600k 체크포인트도 남겨 같은 실행의 600k와 비교한다
+    cfg["total_timesteps"] = 1200000
+    cfg["output"]["checkpoints"] = [600000]
+
+
+def dueling(cfg):
+    cfg["policy"]["policy"] = "DuelingMlpPolicy"
+
+
+def rep5(cfg):            # 결정 하나를 5스텝 유지. 기존 dqn_..._rep5 설정과 같은 하이퍼파라미터
+    cfg["total_timesteps"] = 120000
+    cfg["env"]["action_repeat"] = 5
+    for k, v in {"buffer_size": 40000, "gradient_steps": 5, "target_update_interval": 200,
+                 "learning_starts": 1000}.items():
+        cfg["policy"][k] = v
+    cfg["output"]["checkpoints"] = [60000]
+
+
 def plain_enc(cfg):       # 조우 배만 켜고 새 벌점은 모두 끈다 (관측 72개, 기존 보상과 같음)
     cfg["env"]["reward"]["colregs"]["enabled"] = False
     cfg["env"]["reward"]["cross_track"]["enabled"] = False
 
 
-ARMS = {"wide_pass": [wide_risk, pass_pen], "wide_pass_stopnr": [wide_risk, pass_pen, stop_norisk],
+BEST = [wide_risk, roles_obs, pass_pen, stop_norisk]     # 3차 DQN 최고 (wide+roles+pass+stopnr)
+ARMS = {"d_risk05": BEST + [risk_stop_half], "d_pass30": [wide_risk, roles_obs, pass30, stop_norisk],
+        "d_long": BEST + [long12], "d_duel": BEST + [dueling], "d_rep5": BEST + [rep5], "dstar": BEST,
+        "wide_pass": [wide_risk, pass_pen], "wide_pass_stopnr": [wide_risk, pass_pen, stop_norisk],
         "wide_roles_pass": [wide_risk, roles_obs, pass_pen],
         "wide_roles_pass_stopnr": [wide_risk, roles_obs, pass_pen, stop_norisk],
         "wide_stopnr": [wide_risk, stop_norisk], "wide_nostop": [wide_risk, nostop], "wide_stoppen": [wide_risk, stop_penalty],
@@ -62,6 +91,8 @@ if __name__ == "__main__":
     for algo, base in BASES.items():
         ref = yaml.safe_load((ROOT / f"configs/{base}.yaml").read_text(encoding="utf-8"))
         for arm, fns in ARMS.items():
+            if (arm.startswith("d_") or arm == "dstar") and algo != "dqn":
+                continue   # DQN 전용 팔
             if len(sys.argv) > 1 and arm not in sys.argv[1:]:
                 continue
             cfg = copy.deepcopy(ref)

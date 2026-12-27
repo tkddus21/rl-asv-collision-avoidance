@@ -509,3 +509,16 @@ def test_stop_penalty_can_be_limited_to_steps_without_risk():
         *_, info = env.step(np.array([0.0, 0.0], np.float32))
         stop = info["reward_breakdown"]["stop"]
         assert stop == (0.0 if info["collision_risk_roles"] else -0.3)
+
+
+def test_stop_penalty_can_charge_less_during_risk():
+    env = _env({"types": [enc.HEAD_ON]},
+               {**COLREGS_ON, "stop_penalty": {"enabled": True, "scale": 0.3, "only_without_risk": True,
+                                               "scale_in_risk": 0.1}})
+    env.reset(seed=3)
+    seen = set()
+    for _ in range(400):
+        *_, info = env.step(np.array([0.0, 0.0], np.float32))
+        seen.add((bool(info["collision_risk_roles"]), round(info["reward_breakdown"]["stop"], 3)))
+    assert seen <= {(False, -0.3), (True, -0.1)}
+    assert (True, -0.1) in seen or (False, -0.3) in seen
