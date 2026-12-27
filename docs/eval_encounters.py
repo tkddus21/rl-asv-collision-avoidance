@@ -36,6 +36,7 @@ from src.envs.ocean import encounter as enc
 from src.envs.ocean.rewards import closest_point_of_approach
 from src.envs.ocean.ship_dynamics import wrap_angle
 
+FIRST_TURN_DEG = 10.0   # 위험 판정 뒤 첫 '뚜렷한' 변침 기준
 NEAR_M = 800.0    # 조우 배가 이 거리 안이면 조우 구간으로 본다
 TURN_DEG = 15.0   # 조우 구간(위험 판정 중이거나 조우 배가 800 m 안)의 항로 방위 대비 이만큼 이상 돌아야 '변침'으로 센다
 from src.utils import checkpoint_path, load_config, make_env, resolve_run
@@ -83,6 +84,7 @@ def run_kind(job):
         ship = base._traffic.ships[-1]
         route_bearing = float(np.arctan2(*(base._goal - base._start)[::-1]))
         best, best_k, xte_at_best, done, k = np.inf, 0, 0.0, False, 0
+        side_port, astern, risk_h0, first_turn, risk_port, risk_steps = None, None, None, None, 0, 0
         wins, n_win, dev_hi, dev_lo, thr_risk_sum, thr0, thr0_risk, n_risk, xtes, speeds, prev = {k: [0, 0.0, 0.0, 0.0] for k in ('enc', 'oth')}, 0, 0.0, 0.0, 0.0, 0, 0, 0, [], [], np.array([base._own.x, base._own.y])
         while not done:
             action = np.array([0.0, 1.0], np.float32) if model is None else model.predict(obs, deterministic=True)[0]
@@ -118,7 +120,21 @@ def run_kind(job):
                 thr_risk_sum += last["thr"]
                 dh = float(wrap_angle(base._own.heading_rad - route_bearing))
                 dev_hi, dev_lo = max(dev_hi, dh), min(dev_lo, dh)
+            if info.get("collision_risk_roles"):
+                risk_steps += 1
+                risk_port += base._own.r_rad_s > 0.0
+                if risk_h0 is None:
+                    risk_h0 = base._own.heading_rad
+                if first_turn is None:
+                    dev = float(wrap_angle(base._own.heading_rad - risk_h0))
+                    if abs(dev) >= np.deg2rad(FIRST_TURN_DEG):
+                        first_turn = "port" if dev > 0 else "starboard"
             if d < best:
+                # COLREGs가 요구하는 결과: 최근접 때 상대가 내 좌현 쪽인가, 상대의 뒤쪽을 지났는가
+                rel = float(wrap_angle(np.arctan2(ship.y - pos[1], ship.x - pos[0]) - base._own.heading_rad))
+                side_port = rel > 0.0
+                astern = bool(np.dot(pos - np.array([ship.x, ship.y]),
+                                     [np.cos(ship.heading_rad), np.sin(ship.heading_rad)]) < 0.0)
                 best, best_k, xte_at_best = d, k, xte
                 vel = base._own_ground_velocity(base._ocean.query_current(info["agent_pos"]))
                 _, tcpa = closest_point_of_approach(info["agent_pos"], vel, np.array([ship.x, ship.y]),
@@ -126,11 +142,14 @@ def run_kind(job):
             k += 1
         hit_ship = bool(info.get("collision")) and not info.get("grounded")
         if not hit_ship and tcpa > 0 and not info.get("reached_goal"):
-            rows.append(dict(valid=False, reason="interrupted"))   # 만나기 전에 다른 이유로 끝남
+            rows.append(dict(valid=False, reason="interrupted", risk_steps=risk_steps, risk_port=risk_port,
+                             first_turn=first_turn or ("none" if risk_h0 is not None else "norisk")))   # 만나기 전에 다른 이유로 끝남
             continue
         after = int(round(150.0 / base.dt_s)) + best_k
         rows.append(dict(
-            valid=True, success=bool(info.get("reached_goal")), collision=hit_ship,
+            valid=True, side_port=side_port, astern=astern, risk_steps=risk_steps, risk_port=risk_port,
+            first_turn=first_turn or ("none" if risk_h0 is not None else "norisk"),
+            success=bool(info.get("reached_goal")), collision=hit_ship,
             grounded=bool(info.get("grounded")),
             timeout=not (info.get("reached_goal") or info.get("collision")),
             min_dist=best, starboard=xte_at_best > 0,
@@ -143,11 +162,29 @@ def run_kind(job):
     return kind, policy, rows
 
 
+def compliance(rows):
+    """COLREGs 준수 지표. 조우 배가 만들어진 모든 판(유효 + 판정 불가)이 분모다.
+    판정 불가 = 만나기 전에 다른 배·위험물 때문에 끝난 판. 충돌한 판은 준수가 아니다."""
+    allr = [r for r in rows if r["valid"] or r.get("reason") == "interrupted"]
+    n = max(1, len(allr))
+    v = [r for r in allr if r["valid"]]
+    out = dict(n_all=len(allr), unjudged=(len(allr) - len(v)) / n,
+               port_side=sum(r["side_port"] and not r["collision"] for r in v) / n,
+               astern=sum(r["astern"] and not r["collision"] for r in v) / n,
+               ft_starboard=sum(r["first_turn"] == "starboard" for r in allr) / n,
+               ft_port=sum(r["first_turn"] == "port" for r in allr) / n,
+               ft_none=sum(r["first_turn"] == "none" for r in allr) / n,
+               ft_norisk=sum(r["first_turn"] == "norisk" for r in allr) / n,
+               risk_port_share=sum(r["risk_port"] for r in allr) / max(1, sum(r["risk_steps"] for r in allr)))
+    return out
+
+
 def summarize(rows):
+    comp = compliance(rows)
     v = [r for r in rows if r["valid"]]
     n = len(v)
     ret = [r["returned"] for r in v if r["returned"] is not None]
-    return dict(n=n, skipped=len(rows) - n,
+    return dict(**{f"c_{k}": x for k, x in comp.items()}, n=n, skipped=len(rows) - n,
                 success=np.mean([r["success"] for r in v]), collision=np.mean([r["collision"] for r in v]),
                 grounded=np.mean([r["grounded"] for r in v]),
                 thr0=sum(r["thr0"] for r in v) / max(1, sum(r["steps"] for r in v)),
@@ -194,10 +231,22 @@ def main():
             print(f"| {LABEL[k]} | {name} | {s['n']} | {s['success']:.0%} | {s['collision']:.0%} | {s['grounded']:.0%} | "
                   f"{s['dist']:.0f} m | {s['starboard']:.0%} | {s['port']:.0%} | {s['none']:.0%} ({s['none_slow']:.0%}) | {s['norisk']:.0%} | {s['stop']:.0%} | {s['thr0']:.1%} | {s['thr0_risk']:.1%} | {s['back']:.0%} | {s['speed']:.1f} m/s |")
     print_split(results)
+    print_compliance(results)
     if a.json:
         import json
         out = {f"{k}|{pol}": {m: float(v) for m, v in sm.items()} for (k, pol), sm in results.items()}
         pathlib.Path(a.json).write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def print_compliance(results):
+    print("\nCOLREGs 준수 (분모 = 조우 배가 만들어진 모든 판, 판정 불가는 따로)")
+    print("| 상황 | 정책 | 판 수 | 판정 불가 | 좌현쪽 통과(마주침 요구) | 상대 뒤쪽 통과(오른쪽 횡단 요구) | 첫 변침 우현 | 첫 변침 좌현 | 변침 없음 | 위험 판정 없음 | 위험 구간 좌현 스텝 비율 |")
+    print("|" + "---|" * 11)
+    for k in enc.ENCOUNTER_TYPES:
+        for pol, name in (("model", "학습 모델"), ("straight", "직진")):
+            s = results[(k, pol)]
+            print(f"| {LABEL[k]} | {name} | {s['c_n_all']:.0f} | {s['c_unjudged']:.0%} | {s['c_port_side']:.0%} | {s['c_astern']:.0%} | "
+                  f"{s['c_ft_starboard']:.0%} | {s['c_ft_port']:.0%} | {s['c_ft_none']:.0%} | {s['c_ft_norisk']:.0%} | {s['c_risk_port_share']:.0%} |")
 
 
 def print_split(results):
