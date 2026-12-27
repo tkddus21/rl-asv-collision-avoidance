@@ -9,7 +9,9 @@ import pathlib
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-BASES = {"dqn": "dqn_ocean_calm_encounter_600k", "a2cd": "a2c_ocean_calm_discrete_encounter_600k"}
+BASES = {"dqn": "dqn_ocean_calm_encounter_600k", "a2cd": "a2c_ocean_calm_discrete_encounter_600k",
+         "a2cc": "a2c_ocean_calm_encounter_600k", "ppod": "ppo_ocean_calm_discrete_encounter_600k",
+         "ppoc": "ppo_ocean_calm_encounter_600k", "sarsa": "sarsa_ocean_calm_encounter_600k"}
 
 
 def nostop(cfg):          # 정지 제거: 이산 행동에서 스로틀 0을 뺀다 (기존 nostop 조건과 같은 방식)
@@ -84,7 +86,10 @@ def plain_enc(cfg):       # 조우 배만 켜고 새 벌점은 모두 끈다 (�
 
 
 BEST = [wide_risk, roles_obs, pass_pen, stop_norisk]     # 3차 DQN 최고 (wide+roles+pass+stopnr)
-ARMS = {"f_side": BEST + [side05], "f_side_rep5": BEST + [side05, rep5],
+# 공통 후보 C*: 두 알고리즘(DQN, A2C-D)에서 가장 나은 공통 설정. 6개 알고리즘에 같은 보상·관측을 쓴다.
+# (dqn은 f_side_stoppen, a2cd는 a_side와 내용이 같다.)
+ARMS = {"cstar": [wide_risk, roles_obs, stop_penalty, side05],
+        "f_side": BEST + [side05], "f_side_rep5": BEST + [side05, rep5],
         "f_side_stoppen": [wide_risk, roles_obs, side05, stop_penalty],
         "a_side": [wide_risk, roles_obs, stop_penalty, side05],
         "e_rep5_risk05": BEST + [risk_stop_half, rep5],
@@ -109,6 +114,10 @@ if __name__ == "__main__":
         for arm, fns in ARMS.items():
             if (arm.startswith(("d_", "e_", "f_")) or arm == "dstar") and algo != "dqn":
                 continue   # DQN 전용 팔
+            if arm == "cstar" and algo in ("dqn", "a2cd"):
+                continue   # 두 알고리즘은 기존 팔(f_side_stoppen, a_side)과 같다
+            if arm != "cstar" and algo not in ("dqn", "a2cd"):
+                continue
             if arm.startswith("a_") and algo != "a2cd":
                 continue   # A2C-D 전용 팔
             if len(sys.argv) > 1 and arm not in sys.argv[1:]:
