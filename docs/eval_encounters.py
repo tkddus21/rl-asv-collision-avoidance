@@ -55,9 +55,9 @@ def _turn_class(had_risk, hi, lo):
 
 
 def run_kind(job):
-    config_path, model_path, kind, n_episodes, policy, start = job
+    config_path, model_path, kind, n_episodes, policy, start, env_config_path = job
     config = load_config(config_path)
-    cfg = copy.deepcopy(config["env"])
+    cfg = copy.deepcopy(load_config(env_config_path or config_path)["env"])   # 평가 환경(기본: 모델 자신의 설정)
     cfg["traffic"]["encounter"]["types"] = [kind]
     if policy == "straight":
         cfg.pop("discretize", None)       # 연속 행동으로 직접 직진
@@ -172,6 +172,8 @@ def main():
     p.add_argument("--n-episodes", type=int, default=50)
     p.add_argument("--seed-start", type=int, default=0,
                    help="평가 판 시드 시작값. 보상 조정용 평가는 최종 평가(0~49)와 안 겹치게 1000 등을 준다")
+    p.add_argument("--env-config", default=None,
+                   help="평가 환경을 이 설정의 env로 쓴다(조우 배가 없는 설정으로 학습한 모델을 조우 환경에서 평가할 때)")
     p.add_argument("--json", default=None, help="요약을 JSON으로도 저장")
     p.add_argument("--workers", type=int, default=8)
     a = p.parse_args()
@@ -180,7 +182,7 @@ def main():
     if a.at_step:
         model_path = checkpoint_path(model_path, a.at_step)
     model_path = a.model_path or str(model_path)
-    jobs = [(a.config, model_path, k, a.n_episodes, pol, a.seed_start) for pol in ("model", "straight") for k in enc.ENCOUNTER_TYPES]
+    jobs = [(a.config, model_path, k, a.n_episodes, pol, a.seed_start, a.env_config) for pol in ("model", "straight") for k in enc.ENCOUNTER_TYPES]
     with ProcessPoolExecutor(a.workers) as pool:
         results = {(k, pol): summarize(r) for k, pol, r in pool.map(run_kind, jobs)}
     print(f"모델: {model_path}   (상황당 {a.n_episodes}판)\n")
