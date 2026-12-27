@@ -68,13 +68,22 @@ def rep5(cfg):            # 결정 하나를 5스텝 유지. 기존 dqn_..._rep5
     cfg["output"]["checkpoints"] = [60000]
 
 
+def rep5_onpolicy(cfg):   # A2C/PPO용: 결정 하나를 5스텝 유지, 환경 스텝 600k = 결정 120k
+    cfg["total_timesteps"] = 120000
+    cfg["env"]["action_repeat"] = 5
+    cfg["output"]["checkpoints"] = [60000]
+
+
 def plain_enc(cfg):       # 조우 배만 켜고 새 벌점은 모두 끈다 (관측 72개, 기존 보상과 같음)
     cfg["env"]["reward"]["colregs"]["enabled"] = False
     cfg["env"]["reward"]["cross_track"]["enabled"] = False
 
 
 BEST = [wide_risk, roles_obs, pass_pen, stop_norisk]     # 3차 DQN 최고 (wide+roles+pass+stopnr)
-ARMS = {"d_risk05": BEST + [risk_stop_half], "d_pass30": [wide_risk, roles_obs, pass30, stop_norisk],
+ARMS = {"e_rep5_risk05": BEST + [risk_stop_half, rep5],
+        "e_rep5_stoppen": [wide_risk, roles_obs, pass_pen, stop_penalty, rep5],
+        "a_rep5": [wide_risk, roles_obs, stop_penalty, rep5_onpolicy],
+        "d_risk05": BEST + [risk_stop_half], "d_pass30": [wide_risk, roles_obs, pass30, stop_norisk],
         "d_long": BEST + [long12], "d_duel": BEST + [dueling], "d_rep5": BEST + [rep5], "dstar": BEST,
         "wide_pass": [wide_risk, pass_pen], "wide_pass_stopnr": [wide_risk, pass_pen, stop_norisk],
         "wide_roles_pass": [wide_risk, roles_obs, pass_pen],
@@ -91,8 +100,10 @@ if __name__ == "__main__":
     for algo, base in BASES.items():
         ref = yaml.safe_load((ROOT / f"configs/{base}.yaml").read_text(encoding="utf-8"))
         for arm, fns in ARMS.items():
-            if (arm.startswith("d_") or arm == "dstar") and algo != "dqn":
+            if (arm.startswith(("d_", "e_")) or arm == "dstar") and algo != "dqn":
                 continue   # DQN 전용 팔
+            if arm.startswith("a_") and algo != "a2cd":
+                continue   # A2C-D 전용 팔
             if len(sys.argv) > 1 and arm not in sys.argv[1:]:
                 continue
             cfg = copy.deepcopy(ref)
