@@ -40,7 +40,6 @@ Expected SARSA는 타깃을 **갱신하는 시점의 정책으로 기대값을 �
 """
 from __future__ import annotations
 
-from typing import Any
 
 import numpy as np
 import torch as th

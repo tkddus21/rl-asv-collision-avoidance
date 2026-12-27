@@ -224,6 +224,73 @@ def test_budget_output_paths_do_not_collide_with_300k_runs(configs, budget_confi
     assert len(set(paths)) == len(paths), "300k 결과를 덮어씁니다"
 
 
+# --- 제어 조건 실험 (C2 행동반복 / C3 정지제거) -----------------------------
+NOSTOP = [f"{n}_600k_nostop" for n in COMPARISON]
+REPEAT = ["dqn_ocean_calm_600k_rep5", "sarsa_ocean_calm_600k_rep5"]
+REPEAT_K = 5
+
+
+@pytest.mark.parametrize("name", COMPARISON)
+def test_nostop_removes_the_stop_action_everywhere(name):
+    """정지 제거는 6설정 전부에 같은 방식으로 걸려야 통제 비교가 유지된다.
+
+    연속은 행동공간 하한, 이산은 행동표에서 제거한다 — 수단은 달라도 결과는 같다.
+    """
+    from src.utils import make_env
+
+    cfg = _load(f"{name}_600k_nostop")
+    env = make_env(cfg["env"])
+    if hasattr(env.action_space, "n"):
+        import numpy as np
+        table = np.array([env.action(i) for i in range(env.action_space.n)])
+        assert (table[:, 1] >= 0.5).all(), "이산 행동표에 정지가 남아 있다"
+    else:
+        assert env.action_space.low[1] == pytest.approx(0.5)
+        assert env.action_space.low[0] == pytest.approx(-1.0), "러더는 그대로여야 한다"
+    env.close()
+
+
+@pytest.mark.parametrize("name", COMPARISON)
+def test_nostop_changes_nothing_but_the_throttle_floor(name):
+    base, mod = _load(f"{name}_600k"), _load(f"{name}_600k_nostop")
+    assert base["policy"] == mod["policy"], "정지 제거는 하이퍼파라미터를 건드리지 않는다"
+    assert base["total_timesteps"] == mod["total_timesteps"]
+    b_env, m_env = dict(base["env"]), dict(mod["env"])
+    m_env.pop("min_throttle", None)
+    b_env.pop("discretize", None)
+    m_env.pop("discretize", None)
+    assert b_env == m_env, "env 블록에서 스로틀 외의 것이 바뀌었다"
+
+
+@pytest.mark.parametrize("name", REPEAT)
+def test_action_repeat_preserves_environment_and_update_budget(name):
+    """행동 반복은 결정 횟수를 줄인다. 환경 스텝과 경사 갱신을 baseline과 맞춰야
+    '결정의 무게'만의 효과를 잴 수 있다."""
+    mod = _load(name)
+    base = _load(name.replace(f"_rep{REPEAT_K}", ""))
+    k = mod["env"]["action_repeat"]
+    assert k == REPEAT_K
+
+    assert mod["total_timesteps"] * k == base["total_timesteps"], "환경 스텝이 다르다"
+
+    def updates(c, mult):
+        p = c["policy"]
+        return c["total_timesteps"] / p["train_freq"] * p.get("gradient_steps", 1)
+
+    assert updates(mod, k) == updates(base, 1), "경사 갱신 횟수가 다르다"
+    for key in ("buffer_size", "learning_starts", "target_update_interval"):
+        assert mod["policy"][key] * k == base["policy"][key], f"{key}가 환경스텝 기준으로 어긋난다"
+    # eps 감쇠는 비율이라 그대로 두면 절대 환경스텝이 같아진다
+    assert mod["policy"]["exploration_fraction"] == base["policy"]["exploration_fraction"]
+
+
+@pytest.mark.parametrize("name", NOSTOP + REPEAT)
+def test_condition_configs_do_not_overwrite_baseline_outputs(name):
+    cfg = _load(name)
+    assert name in cfg["output"]["model_path"]
+    assert name in cfg["output"]["log_dir"]
+
+
 @pytest.mark.parametrize("name", COMPARISON)
 def test_algo_is_registered_in_train_and_evaluate(name):
     from src.evaluate import _ALGOS as EVAL_ALGOS

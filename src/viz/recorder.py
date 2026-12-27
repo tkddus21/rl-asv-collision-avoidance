@@ -8,6 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
+import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
 
@@ -25,10 +26,57 @@ def _continuous_action(env, action) -> np.ndarray:
 
     이산 설정에서 정책이 내는 것은 행동 인덱스(0~20)라 그대로 보여주면 의미가 없다.
     래퍼의 변환표를 통과시켜 연속값으로 되돌린다.
+
+    **래퍼 사슬 전체를 뒤진다.** 바깥쪽만 보면 ActionRepeat이 위에 얹힌 순간
+    이산화 래퍼를 못 찾아 행동 인덱스가 그대로 (1,) 배열로 기록된다 — 상태 패널의
+    스로틀 표시가 IndexError로 죽는다.
     """
-    if isinstance(env, DiscretizeActionWrapper):
-        return np.asarray(env.action(action), dtype=np.float32)
-    return np.asarray(action, dtype=np.float32).reshape(-1)[:2]
+    node = env
+    while isinstance(node, gym.Wrapper):
+        if isinstance(node, DiscretizeActionWrapper):
+            return np.asarray(node.action(action), dtype=np.float32)
+        node = node.env
+    a = np.asarray(action, dtype=np.float32).reshape(-1)
+    if a.size < 2:
+        raise ValueError(
+            f"연속 행동이 (러더, 스로틀) 2개여야 하는데 {a.size}개입니다: {action!r}. "
+            "이산 설정이라면 DiscretizeActionWrapper가 사슬에 있어야 합니다."
+        )
+    return a[:2]
+
+
+def _min_obstacle_distance(snapshot: dict[str, Any]) -> float:
+    """출발 시점의 안전 여유. reset()의 info에는 이 값이 없어 스냅샷에서 계산한다.
+
+    환경과 같은 규약(중심 간 거리)을 쓴다 — 타선박과 정적 위험물 중 가까운 쪽.
+    """
+    own = snapshot["own"][:2]
+    dists = []
+    tr = snapshot["traffic"]
+    if len(tr):
+        dists.append(float(np.min(np.linalg.norm(tr[:, :2] - own, axis=1))))
+    hz = snapshot["hazards"]
+    if len(hz):
+        dists.append(float(np.min(np.linalg.norm(hz - own, axis=1))))
+    return min(dists) if dists else float("inf")
+
+
+def _unwrap_action_repeat(env):
+    """행동 반복 래퍼가 있으면 (안쪽 env, 반복 수)를, 없으면 (env, 1)을 돌려준다.
+
+    기록은 **환경 스텝 단위**로 남겨야 한다. 래퍼를 통해 그대로 기록하면 한 프레임이
+    5스텝이 되어 항적이 성기게 남고, 다른 조건과 나란히 놓았을 때 해상도가 달라
+    비교가 어긋난다. 그래서 안쪽 env를 직접 굴리며 매 스텝을 찍는다.
+    행동을 k번 반복하는 것은 래퍼와 동일하므로 정책이 보는 관측은 달라지지 않는다.
+    """
+    from src.envs.control import ActionRepeatWrapper
+
+    node = env
+    while isinstance(node, gym.Wrapper):
+        if isinstance(node, ActionRepeatWrapper):
+            return node.env, node.repeat
+        node = node.env
+    return env, 1
 
 
 def record_episode(model, env, episode_seed: int, *, grid_n: int = DEFAULT_GRID_N,
@@ -38,6 +86,7 @@ def record_episode(model, env, episode_seed: int, *, grid_n: int = DEFAULT_GRID_
     discrete = isinstance(env.action_space, spaces.Discrete)
     # 필드는 update_interval_s마다만 바뀐다 — 그 주기로만 스냅샷을 뜬다
     field_every = max(1, int(round(base.ocean_field_cfg["update_interval_s"] / base.dt_s)))
+    inner, repeat = _unwrap_action_repeat(env)
 
     obs, info = env.reset(seed=episode_seed)
     start_snapshot = base.state_snapshot()
@@ -45,31 +94,49 @@ def record_episode(model, env, episode_seed: int, *, grid_n: int = DEFAULT_GRID_
     own, actions, rewards, breakdowns, traffic, min_dists = [], [], [], [], [], []
     field_step, f_current, f_wind, f_wave = [], [], [], []
 
+    def snap_fields(at: int) -> None:
+        fs = base.field_snapshot(grid_n)
+        field_step.append(at)
+        f_current.append(fs["current"])
+        f_wind.append(fs["wind"])
+        f_wave.append(fs["wave"])
+
+    # 프레임 0 = 출발 순간 (행동을 취하기 전). 이것이 없으면 기록의 첫 점이 이미
+    # 한 번 움직인 뒤라, 같은 시드라도 정책마다 시작점이 조금씩 달라 보인다.
+    # 이 시뮬레이터는 정지 상태에서 출발하므로 '어떻게 가속하는가'가 진단의 핵심이다.
+    own.append(start_snapshot["own"])
+    traffic.append(start_snapshot["traffic"])
+    actions.append(np.zeros(2, dtype=np.float32))       # 아직 행동 없음
+    rewards.append(0.0)
+    breakdowns.append([0.0] * len(BREAKDOWN_KEYS))
+    min_dists.append(_min_obstacle_distance(start_snapshot))
+    snap_fields(0)
+
     step = 0
     done = False
     truncated = False
     while not done:
-        if step % field_every == 0:
-            fs = base.field_snapshot(grid_n)
-            field_step.append(step)
-            f_current.append(fs["current"])
-            f_wind.append(fs["wind"])
-            f_wave.append(fs["wave"])
-
         action, _ = model.predict(obs, deterministic=True)
         cont = _continuous_action(env, action)
-        obs, reward, terminated, truncated, info = env.step(int(action) if discrete else action)
-        done = terminated or truncated
-        step += 1
+        for _ in range(repeat):                      # repeat=1이면 기존과 동일
+            obs, reward, terminated, truncated, info = inner.step(
+                int(action) if discrete else action)
+            done = terminated or truncated
+            step += 1
 
-        snap = base.state_snapshot()
-        own.append(snap["own"])
-        traffic.append(snap["traffic"])
-        actions.append(cont)
-        rewards.append(reward)
-        bd = info.get("reward_breakdown", {})
-        breakdowns.append([bd.get(k, 0.0) for k in BREAKDOWN_KEYS])
-        min_dists.append(info.get("min_obstacle_distance", np.inf))
+            if step % field_every == 0:
+                snap_fields(step)
+
+            snap = base.state_snapshot()
+            own.append(snap["own"])
+            traffic.append(snap["traffic"])
+            actions.append(cont)
+            rewards.append(reward)
+            bd = info.get("reward_breakdown", {})
+            breakdowns.append([bd.get(k, 0.0) for k in BREAKDOWN_KEYS])
+            min_dists.append(info.get("min_obstacle_distance", np.inf))
+            if done:
+                break
 
     if not field_step:                       # 0스텝 에피소드 방어
         fs = base.field_snapshot(grid_n)

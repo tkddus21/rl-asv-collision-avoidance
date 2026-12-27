@@ -18,7 +18,7 @@ import matplotlib
 from matplotlib.figure import Figure
 
 from src.viz.artist import MapArtist, status_lines
-from src.viz.record import (BREAKDOWN_KEYS, INDEX_NAME, OUTCOME_SUCCESS,
+from src.viz.record import (BREAKDOWN_KEYS, OUTCOME_SUCCESS,
                             load_episode, load_index)
 
 SPEEDS = (0.5, 1.0, 2.0, 4.0, 8.0)
@@ -79,15 +79,25 @@ class ReplayApp:
         top = ttk.Frame(self.root, padding=(8, 6))
         top.pack(side=tk.TOP, fill=tk.X)
 
+        # 알고리즘과 시드를 따로 고른다. 하나로 합치면 6설정 x 15시드 = 90줄짜리
+        # 드롭다운이 되어 쓸 수 없다.
         ttk.Label(top, text="알고리즘").pack(side=tk.LEFT)
         self.run_var = tk.StringVar()
-        self.run_box = ttk.Combobox(top, textvariable=self.run_var, width=26,
-                                    state="readonly", values=self._run_labels())
-        self.run_box.pack(side=tk.LEFT, padx=(6, 18))
+        self.run_box = ttk.Combobox(top, textvariable=self.run_var, width=22,
+                                    state="readonly", values=self._algo_labels())
+        self.run_box.pack(side=tk.LEFT, padx=(6, 12))
         self.run_box.current(0)
         self.run_box.bind("<<ComboboxSelected>>", self._on_run_pick)
-        if len(self.dirs) == 1:
+        if len(self._algo_labels()) == 1:
             self.run_box.state(["disabled"])
+
+        ttk.Label(top, text="시드").pack(side=tk.LEFT)
+        self.seed_var = tk.StringVar()
+        self.seed_box = ttk.Combobox(top, textvariable=self.seed_var, width=9,
+                                     state="readonly")
+        self.seed_box.pack(side=tk.LEFT, padx=(6, 18))
+        self.seed_box.bind("<<ComboboxSelected>>", self._on_seed_pick)
+        self._sync_seed_box()
 
         ttk.Label(top, text="에피소드").pack(side=tk.LEFT)
         self.ep_var = tk.StringVar()
@@ -174,24 +184,62 @@ class ReplayApp:
 
     # ------------------------------------------------------------- 에피소드
 
+    def _run_parts(self, d: Path) -> tuple[str, int | None]:
+        """기록 폴더 이름을 (알고리즘 라벨, 시드)로 나눈다.
+
+        시드를 뺀 앞부분이 알고리즘 드롭다운의 항목이 되고, 시드는 별도 드롭다운으로
+        간다. 학습 조건(이산·반복·정지제거·체크포인트)은 알고리즘 쪽에 남겨야 한다 —
+        같은 알고리즘의 다른 조건이 한 항목으로 겹치면 고를 수가 없다.
+        """
+        try:
+            entries = load_index(d)
+            algo = (entries[0].get("algo") if entries else None) or ""
+        except Exception:
+            algo = ""
+        parts = [(algo or d.name.split("_")[0]).upper()]
+        if "discrete" in d.name:
+            parts.append("이산")
+        if (m := re.search(r"_rep(\d+)", d.name)):
+            parts.append(f"반복{m.group(1)}")
+        if "nostop" in d.name:
+            parts.append("정지제거")
+        if (m := re.search(r"_at(\d+)", d.name)):
+            parts.append(f"@{int(m.group(1)) // 1000}k")
+        seed = int(m.group(1)) if (m := re.search(r"_s(\d+)", d.name)) else None
+        return " · ".join(parts), seed
+
     def _run_labels(self) -> list[str]:
-        """드롭다운에 쓸 짧은 실행 이름. 예: `SARSA · 시드1`, `PPO 이산 · 시드0 · @300k`."""
+        """폴더별 전체 이름. 예: `SARSA · 시드1`, `PPO 이산 · @300k · 시드0`."""
         labels = []
         for d in self.dirs:
-            try:
-                entries = load_index(d)
-                algo = (entries[0].get("algo") if entries else None) or ""
-            except Exception:
-                algo = ""
-            parts = [(algo or d.name.split("_")[0]).upper()]
-            if "discrete" in d.name:
-                parts.append("이산")
-            if (m := re.search(r"_s(\d+)", d.name)):
-                parts.append(f"시드{m.group(1)}")
-            if (m := re.search(r"_at(\d+)", d.name)):
-                parts.append(f"@{int(m.group(1)) // 1000}k")
-            labels.append(" · ".join(parts))
+            algo, seed = self._run_parts(d)
+            labels.append(algo if seed is None else f"{algo} · 시드{seed}")
         return labels
+
+    def _algo_labels(self) -> list[str]:
+        """알고리즘 드롭다운 항목 — 중복을 없애고 폴더 순서를 유지한다."""
+        seen, out = set(), []
+        for d in self.dirs:
+            algo, _ = self._run_parts(d)
+            if algo not in seen:
+                seen.add(algo)
+                out.append(algo)
+        return out
+
+    def _seeds_of(self, algo: str) -> list[tuple[int | None, int]]:
+        """알고리즘 라벨에 속한 (시드, self.dirs 인덱스) 목록. 시드 오름차순."""
+        rows = [(self._run_parts(d)[1], i) for i, d in enumerate(self.dirs)
+                if self._run_parts(d)[0] == algo]
+        return sorted(rows, key=lambda r: (r[0] is None, r[0]))
+
+    def _sync_seed_box(self) -> None:
+        """현재 알고리즘에 있는 시드로 시드 드롭다운을 다시 채운다."""
+        algo, seed = self._run_parts(self.dirs[self.run_i])
+        rows = self._seeds_of(algo)
+        self.seed_box["values"] = ["—" if s is None else f"시드 {s}" for s, _ in rows]
+        pos = next((k for k, (s, _) in enumerate(rows) if s == seed), 0)
+        self.seed_box.current(pos)
+        self.seed_box.state(["!disabled"] if len(rows) > 1 else ["disabled"])
 
     def _visible(self) -> list[dict]:
         if self.fail_only.get():
@@ -204,7 +252,7 @@ class ReplayApp:
         self.ep_box["values"] = labels
         n_fail = sum(1 for e in self.index if e["outcome"] != OUTCOME_SUCCESS)
         self.summary.config(
-            text=f"{self.dirs[self.run_i].name}   전체 {len(self.index)}개 · 실패 {n_fail}개")
+            text=f"{self._run_labels()[self.run_i]}   전체 {len(self.index)}개 · 실패 {n_fail}개")
         if not rows:
             self.ep_var.set("")
             return
@@ -220,14 +268,13 @@ class ReplayApp:
         if 0 <= i < len(rows):
             self._load_episode(rows[i]["ep"])
 
-    def _on_run_pick(self, _event=None) -> None:
-        """알고리즘 전환. 보던 에피소드와 시점을 유지한다.
+    def _switch_run(self, i: int) -> None:
+        """보고 있는 기록 폴더를 바꾼다. 에피소드와 재생 시점은 유지한다.
 
         에피소드 시드가 같게 기록되어 있으므로(recorder.record_runs), 같은 에피소드
         번호는 같은 출발점·목표·장애물을 뜻한다. 시점까지 유지해야 '같은 시각에 누가
         어디까지 갔는가'를 볼 수 있다.
         """
-        i = self.run_box.current()
         if i == self.run_i or not (0 <= i < len(self.dirs)):
             return
         keep_ep, keep_t = self._current_ep, self.frame_i
@@ -235,6 +282,26 @@ class ReplayApp:
         self.run_i = i
         self.index = load_index(self.dirs[i])
         self._refill(prefer_ep=keep_ep, prefer_t=keep_t)
+
+    def _on_run_pick(self, _event=None) -> None:
+        """알고리즘 전환. 보던 시드를 그대로 쓸 수 있으면 유지한다."""
+        algos = self._algo_labels()
+        k = self.run_box.current()
+        if not (0 <= k < len(algos)):
+            return
+        _, cur_seed = self._run_parts(self.dirs[self.run_i])
+        rows = self._seeds_of(algos[k])
+        target = next((i for s, i in rows if s == cur_seed), rows[0][1])
+        self._switch_run(target)
+        self._sync_seed_box()
+
+    def _on_seed_pick(self, _event=None) -> None:
+        """같은 알고리즘 안에서 학습 시드만 바꾼다."""
+        algo, _ = self._run_parts(self.dirs[self.run_i])
+        rows = self._seeds_of(algo)
+        k = self.seed_box.current()
+        if 0 <= k < len(rows):
+            self._switch_run(rows[k][1])
 
     def _load_episode(self, ep: int, *, start_t: int = 0) -> None:
         self._stop()

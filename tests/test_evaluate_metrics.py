@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from src.evaluate import _METRICS_FIELDS, append_metrics_csv, evaluate
+from src.utils import make_env
 
 
 class _StubEnv:
@@ -44,6 +45,35 @@ class _StubModel:
 
 def _run(outcomes):
     return evaluate(_StubModel(), _StubEnv(outcomes), len(outcomes))
+
+
+def test_avg_steps_counts_environment_steps_not_decisions():
+    """행동 반복을 쓰면 env.step() 호출 수(결정)와 환경 스텝이 달라진다.
+
+    지표가 결정 횟수를 세면 조건 간 avg_steps 비교가 5배 어긋나고, GUI 기록
+    (환경 스텝 기준)과도 맞지 않는다.
+    """
+    from src.utils import make_env
+
+    env_cfg = {
+        "type": "ocean", "world_size_m": 400.0, "max_episode_time_s": 40,
+        "physics_substeps": 1, "ocean_field": {"resolution": 8},
+        "climate": {"mode": "fixed", "fixed_regime": "calm"},
+        "traffic": {"n_dynamic_ships": 1}, "hazards": {"n_static": 1},
+        "discretize": {},
+    }
+
+    class Go:
+        def predict(self, _obs, deterministic=True):
+            return np.int64(20), None      # 전타 우현 · 전속
+
+    plain = evaluate(Go(), make_env(env_cfg), 2)
+    rep = evaluate(Go(), make_env({**env_cfg, "action_repeat": 5}), 2)
+    # 같은 정책·같은 제한시간이므로 환경 스텝 수는 비슷해야 한다.
+    # 결정 횟수를 셌다면 rep 쪽이 약 1/5로 나온다.
+    assert rep["avg_steps"] > plain["avg_steps"] / 2, (
+        f"결정 횟수를 센 것으로 보인다: 반복 {rep['avg_steps']} vs 기본 {plain['avg_steps']}"
+    )
 
 
 def test_schema_separates_failure_modes():
@@ -169,3 +199,74 @@ def test_monitor_csv_is_written_for_learning_curves(tmp_path):
     lines = files[0].read_text(encoding="utf-8").splitlines()
     assert lines[1].startswith("r,l,t"), "에피소드 리턴/길이 헤더가 없습니다"
     assert len(lines) > 2, "기록된 에피소드가 없습니다"
+
+
+# ── 공통난수(에피소드 시드 고정) ────────────────────────────────────────────
+#
+# 환경 난수 스트림은 step() 중에도 소비되므로(해양장 갱신·타선박 거동), 에피소드마다
+# seed를 주지 않으면 정책이 소비한 난수량에 따라 두 번째 에피소드부터 서로 다른 문제를
+# 풀게 된다. 그러면 "같은 학습 시드로 짝지었다"고 해도 평가 문제집이 달라서 짝지은
+# 차이에 평가표본 잡음이 통째로 섞인다. 아래 두 테스트가 그 회귀를 막는다.
+
+_CRN_ENV = {
+    "type": "ocean", "world_size_m": 400.0, "max_episode_time_s": 20,
+    "physics_substeps": 1, "ocean_field": {"resolution": 8},
+    "climate": {"mode": "fixed", "fixed_regime": "calm"},
+    "traffic": {"n_dynamic_ships": 1}, "hazards": {"n_static": 1},
+    "discretize": {},
+}
+
+
+class _Fixed:
+    """항상 같은 행동을 내는 정책. 행동이 다르면 에피소드 길이가 달라진다."""
+
+    def __init__(self, action):
+        self._a = action
+
+    def predict(self, _obs, deterministic=True):
+        return self._a, None
+
+
+def _episode_setups(action, n=4):
+    """평가와 같은 방식으로 굴리면서 각 에피소드의 출발점·목표를 기록한다."""
+    env = make_env(_CRN_ENV)
+    env.reset(seed=0)
+    setups = []
+    for ep_seed in range(n):
+        _, info = env.reset(seed=ep_seed)
+        setups.append((tuple(np.round(info["agent_pos"], 3)),
+                       tuple(np.round(info["goal_pos"], 3))))
+        done = False
+        while not done:
+            _, _, term, trunc, _ = env.step(action)
+            done = term or trunc
+    env.close()
+    return setups
+
+
+def test_fixed_episode_seeds_give_every_policy_the_same_problems():
+    """행동이 달라 에피소드 길이가 달라져도 같은 문제집이어야 한다."""
+    assert _episode_setups(10) == _episode_setups(4)
+
+
+def test_evaluate_defaults_to_fixed_episode_seeds():
+    """evaluate()가 인자 없이도 공통난수를 쓰는지 — 기본값이 핵심이다."""
+    a = evaluate(_Fixed(10), make_env(_CRN_ENV), 3)
+    b = evaluate(_Fixed(10), make_env(_CRN_ENV), 3)
+    assert a == b, "같은 정책을 두 번 평가했는데 결과가 다르다"
+
+    explicit = evaluate(_Fixed(10), make_env(_CRN_ENV), 3, episode_seeds=[0, 1, 2])
+    assert a == explicit, "기본값이 0..n-1 고정 시드가 아니다"
+
+    shifted = evaluate(_Fixed(10), make_env(_CRN_ENV), 3, episode_seeds=[100, 101, 102])
+    assert shifted.keys() == a.keys()
+
+
+def test_evaluate_rejects_mismatched_seed_count():
+    with pytest.raises(ValueError, match="episode_seeds"):
+        evaluate(_Fixed(10), make_env(_CRN_ENV), 3, episode_seeds=[0, 1])
+
+
+def test_metrics_schema_records_the_seeding_scheme():
+    """빈 값(과거 기록)과 새 기록을 구분할 수 있어야 한다."""
+    assert "eval_seeding" in _METRICS_FIELDS

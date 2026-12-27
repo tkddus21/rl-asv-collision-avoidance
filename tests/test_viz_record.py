@@ -142,7 +142,9 @@ def test_record_lengths_are_consistent(recorded):
         assert arr.shape[0] == t, "스텝 축 길이가 어긋나면 프레임과 지표가 밀린다"
     assert recorded.own.shape[1] == 5
     assert recorded.breakdown.shape[1] == len(BREAKDOWN_KEYS)
-    assert recorded.meta["steps"] == t
+    # 프레임 수 = 환경 스텝 수 + 1 (프레임 0 = 출발 순간).
+    # meta["steps"]는 evaluate.py의 avg_steps와 같은 뜻이라 환경 스텝으로 둔다.
+    assert recorded.meta["steps"] == t - 1
 
 
 def test_field_snapshot_count_matches_update_interval(recorded):
@@ -159,6 +161,80 @@ def test_field_index_picks_latest_snapshot_at_or_before_t(recorded):
     assert recorded.field_index(every) == 1
     # 마지막 스텝을 넘겨도 범위를 벗어나지 않는다
     assert recorded.field_index(len(recorded) * 10) == len(recorded.field_step) - 1
+
+
+def test_frame_zero_is_the_reset_state():
+    """프레임 0은 '출발 순간'이어야 한다 — 행동을 취하기 전, 속도 0.
+
+    이게 없으면 기록의 첫 점이 이미 한 번 움직인 뒤라 같은 시드라도 정책마다
+    시작점이 달라 보이고, 정지 상태에서의 가속을 관찰할 수 없다.
+    """
+    env = make_env(ENV)
+    env.reset(seed=3)
+    truth = env.unwrapped.state_snapshot()["own"].copy()
+    env.close()
+
+    env = make_env(ENV)
+    rec = record_episode(_StubModel(), env, episode_seed=3, grid_n=8)
+    env.close()
+
+    np.testing.assert_allclose(rec.own[0], truth, rtol=1e-6, atol=1e-6)
+    assert rec.own[0, 3] == pytest.approx(0.0), "출발 속도는 0이어야 한다"
+    assert rec.action[0].tolist() == [0.0, 0.0], "프레임 0에는 행동이 없다"
+    assert rec.reward[0] == 0.0
+    assert np.isfinite(rec.min_obstacle_distance[0]), "출발 시 안전여유가 계산되지 않았다"
+
+
+def test_frame_zero_is_identical_across_policies():
+    """같은 시드면 어떤 정책이든 같은 지점에서 출발해야 한다."""
+    class Slow:
+        def predict(self, _o, deterministic=True):
+            return np.array([0.0, 0.3], np.float32), None
+
+    starts = []
+    for m in (_StubModel(), Slow()):
+        env = make_env(ENV)
+        starts.append(record_episode(m, env, episode_seed=5, grid_n=8).own[0])
+        env.close()
+    np.testing.assert_allclose(starts[0], starts[1], rtol=0, atol=0)
+
+
+def test_discrete_action_is_decoded_through_wrapper_chain():
+    """행동 반복이 이산화 위에 얹혀도 (러더, 스로틀)로 풀려야 한다.
+
+    바깥 래퍼만 보면 이산화를 못 찾아 행동 인덱스가 그대로 기록되고,
+    상태 패널이 IndexError로 죽는다.
+    """
+    class Idx:
+        def predict(self, _o, deterministic=True):
+            return np.int64(13), None
+
+    env = make_env({**ENV, "discretize": {}, "action_repeat": 3})
+    rec = record_episode(Idx(), env, episode_seed=0, grid_n=8)
+    env.close()
+
+    assert rec.action.shape[1] == 2, f"행동이 2차원이 아니다: {rec.action.shape}"
+    # 인덱스는 러더 우선: rudder_idx = 13//3 = 4 -> 0.2, throttle_idx = 13%3 = 1 -> 0.5
+    # 프레임 0은 행동 없음이므로 프레임 1부터 확인한다.
+    assert rec.action[1].tolist() == pytest.approx([0.2, 0.5]), rec.action[1]
+
+
+def test_action_repeat_is_recorded_at_env_step_resolution():
+    """행동 반복 조건도 매 환경 스텝을 기록해야 다른 조건과 항적 해상도가 같다.
+
+    래퍼를 통해 그대로 기록하면 한 프레임이 5스텝이 되어 GUI에서 나란히 볼 때
+    선이 성기게 그려지고 '경과 시간'도 어긋난다.
+    """
+    plain = make_env(ENV)
+    rep = make_env({**ENV, "action_repeat": 5})
+    a = record_episode(_StubModel(), plain, episode_seed=3, grid_n=8)
+    b = record_episode(_StubModel(), rep, episode_seed=3, grid_n=8)
+    plain.close(); rep.close()
+
+    assert len(a) == len(b), "환경 스텝 수가 같아야 한다"
+    # 고정 행동을 쓰므로 궤적도 같아야 한다 (반복은 같은 행동의 연속일 뿐)
+    np.testing.assert_allclose(a.own, b.own, rtol=1e-5, atol=1e-4)
+    assert len(b.field_step) == len(a.field_step), "필드 스냅샷 주기가 어긋났다"
 
 
 def test_min_obstacle_distance_is_finite(recorded):
@@ -429,6 +505,33 @@ def test_run_labels_are_short_and_distinct(recorded, tmp_path):
     app.close()
 
 
+def test_run_labels_distinguish_control_conditions(recorded, tmp_path):
+    """같은 알고리즘의 조건별 기록이 드롭다운에서 같은 이름으로 겹치면 안 된다."""
+    import matplotlib
+    matplotlib.use("Agg")
+    from src.viz.app import ReplayApp
+    from src.viz.record import write_index
+
+    names = ["sarsa_ocean_calm_600k_s1", "sarsa_ocean_calm_600k_rep5_s1",
+             "sarsa_ocean_calm_600k_nostop_s1"]
+    dirs = []
+    for n in names:
+        d = tmp_path / n
+        d.mkdir()
+        save_episode(d / "ep000.npz", recorded)
+        write_index(d, [{"ep": 0, "file": "ep000.npz", "seed": 0, "algo": "sarsa",
+                         "outcome": "성공", "steps": 10, "total_reward": 0.0}])
+        dirs.append(d)
+
+    root = _tk_root()
+    app = ReplayApp(root, dirs)
+    root.update()
+    labels = app._run_labels()
+    assert len(set(labels)) == 3, f"라벨이 겹친다: {labels}"
+    assert labels == ["SARSA · 시드1", "SARSA · 반복5 · 시드1", "SARSA · 정지제거 · 시드1"], labels
+    app.close()
+
+
 def test_switching_algorithm_keeps_episode_and_frame(recorded, tmp_path):
     """알고리즘을 바꿔도 같은 에피소드·같은 시점을 유지해야 비교가 된다."""
     import matplotlib
@@ -499,3 +602,109 @@ def test_app_closes_cleanly_while_playing(record_dir):
     root.update()
     app.close()                      # X 버튼과 같은 경로
     assert app._closing is True
+
+
+# ── 알고리즘 · 시드 두 단계 선택 ─────────────────────────────────────────────
+#
+# 6설정 x 15시드 = 90개 기록을 한 드롭다운에 넣으면 고를 수가 없다. 알고리즘과 시드를
+# 나눠 고르되, 학습 조건(이산·반복·정지제거·체크포인트)은 알고리즘 쪽에 남아야 한다.
+
+def _seeded_dirs(recorded, tmp_path, names):
+    from src.viz.record import write_index
+
+    dirs = []
+    for n in names:
+        d = tmp_path / n
+        d.mkdir()
+        save_episode(d / "ep000.npz", recorded)
+        save_episode(d / "ep001.npz", recorded)
+        algo = n.split("_")[0]
+        write_index(d, [{"ep": i, "file": f"ep{i:03d}.npz", "seed": i, "algo": algo,
+                         "outcome": "성공", "steps": recorded.meta["steps"],
+                         "total_reward": 0.0} for i in range(2)])
+        dirs.append(d)
+    return dirs
+
+
+def _app(dirs):
+    import matplotlib
+    matplotlib.use("Agg")
+    from src.viz.app import ReplayApp
+
+    root = _tk_root()
+    app = ReplayApp(root, dirs)
+    root.update()
+    return app
+
+
+
+def test_algorithm_dropdown_deduplicates_seeds(recorded, tmp_path):
+    """시드가 15개여도 알고리즘 항목은 설정 수만큼만 있어야 한다."""
+    names = [f"dqn_ocean_calm_600k_s{s}" for s in range(15)] + \
+            [f"a2c_ocean_calm_600k_s{s}" for s in range(15)]
+    app = _app(_seeded_dirs(recorded, tmp_path, names))
+    assert app._algo_labels() == ["DQN", "A2C"], app._algo_labels()
+    assert list(app.run_box["values"]) == ["DQN", "A2C"]
+    assert len(app.seed_box["values"]) == 15, "시드 15개가 모두 보여야 한다"
+    assert app.seed_box["values"][0] == "시드 0"
+    app.close()
+
+
+def test_switching_seed_keeps_episode_and_frame(recorded, tmp_path):
+    """시드만 바꿔도 같은 에피소드·같은 시점을 봐야 비교가 된다."""
+    names = ["dqn_ocean_calm_600k_s0", "dqn_ocean_calm_600k_s7"]
+    app = _app(_seeded_dirs(recorded, tmp_path, names))
+    app.ep_box.current(1)
+    app._on_pick()
+    app._show(5)
+    assert app._current_ep == 1 and app.frame_i == 5
+
+    app.seed_box.current(1)
+    app._on_seed_pick()
+    assert app.run_i == 1, "시드 7 기록으로 넘어가야 한다"
+    assert app._current_ep == 1 and app.frame_i == 5
+    app.close()
+
+
+def test_switching_algorithm_keeps_the_seed_when_available(recorded, tmp_path):
+    """알고리즘을 바꿔도 보던 시드를 유지해야 한다 — 시드가 달라지면 비교가 흐려진다."""
+    names = ["dqn_ocean_calm_600k_s0", "dqn_ocean_calm_600k_s3",
+             "a2c_ocean_calm_600k_s0", "a2c_ocean_calm_600k_s3"]
+    app = _app(_seeded_dirs(recorded, tmp_path, names))
+    app.seed_box.current(1)           # DQN 시드3
+    app._on_seed_pick()
+    assert app.run_i == 1
+
+    app.run_box.current(1)            # A2C로 전환
+    app._on_run_pick()
+    assert app.dirs[app.run_i].name == "a2c_ocean_calm_600k_s3", app.dirs[app.run_i].name
+    assert app.seed_box.get() == "시드 3"
+    app.close()
+
+
+def test_switching_algorithm_falls_back_when_seed_missing(recorded, tmp_path):
+    """상대 알고리즘에 그 시드가 없으면 첫 시드로 떨어지되 예외가 없어야 한다."""
+    names = ["dqn_ocean_calm_600k_s9", "a2c_ocean_calm_600k_s0"]
+    app = _app(_seeded_dirs(recorded, tmp_path, names))
+    app.run_box.current(1)
+    app._on_run_pick()
+    assert app.dirs[app.run_i].name == "a2c_ocean_calm_600k_s0"
+    assert app.seed_box.get() == "시드 0"
+    app.close()
+
+
+def test_control_conditions_stay_separate_algorithms(recorded, tmp_path):
+    """정지제거·반복 조건이 같은 알고리즘 항목으로 합쳐지면 고를 수 없다."""
+    names = ["sarsa_ocean_calm_600k_s1", "sarsa_ocean_calm_600k_rep5_s1",
+             "sarsa_ocean_calm_600k_nostop_s1"]
+    app = _app(_seeded_dirs(recorded, tmp_path, names))
+    assert app._algo_labels() == ["SARSA", "SARSA · 반복5", "SARSA · 정지제거"]
+    app.close()
+
+
+def test_seed_selector_disabled_with_a_single_seed(recorded, tmp_path):
+    names = ["dqn_ocean_calm_600k_s0", "a2c_ocean_calm_600k_s0"]
+    app = _app(_seeded_dirs(recorded, tmp_path, names))
+    assert "disabled" in app.seed_box.state(), "시드가 하나뿐이면 비활성이어야 한다"
+    assert "disabled" not in app.run_box.state()
+    app.close()

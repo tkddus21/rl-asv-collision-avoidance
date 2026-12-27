@@ -21,7 +21,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 import yaml
 from matplotlib import font_manager
-from matplotlib.lines import Line2D
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = pathlib.Path(__file__).parent / "images"

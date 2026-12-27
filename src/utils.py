@@ -43,10 +43,22 @@ def make_env(env_config: dict[str, Any]):
             throttle_levels: [0.0, 0.5, 1.0]
 
     값을 생략하고 `discretize: {}` 만 써도 기본 단계(7x3=21개)가 적용된다.
+
+    "min_throttle"·"action_repeat"은 제어 조건을 바꾸는 옵션이다(src/envs/control.py).
+    래퍼 순서가 중요하다: 이산화 -> 최소스로틀 -> 행동반복.
+    최소 스로틀은 연속 행동공간에만 래퍼로 적용하고, 이산 설정은
+    `discretize.throttle_levels`에서 0을 빼는 방식으로 같은 효과를 낸다.
+
+        env:
+          type: ocean
+          min_throttle: 0.5      # 연속 전용. '정지' 제거
+          action_repeat: 5       # 한 결정을 5스텝 유지
     """
     cfg = dict(env_config)
     env_type = cfg.pop("type", "grid")
     discretize = cfg.pop("discretize", None)
+    min_throttle = cfg.pop("min_throttle", None)
+    action_repeat = cfg.pop("action_repeat", None)
 
     if env_type == "grid":
         from src.envs.asv_grid_env import ASVGridEnv
@@ -63,6 +75,16 @@ def make_env(env_config: dict[str, Any]):
         from src.envs.discretize import DiscretizeActionWrapper
 
         env = DiscretizeActionWrapper(env, **(discretize or {}))
+
+    if min_throttle is not None:
+        from src.envs.control import MinThrottleWrapper
+
+        env = MinThrottleWrapper(env, min_throttle=min_throttle)
+
+    if action_repeat is not None:
+        from src.envs.control import ActionRepeatWrapper
+
+        env = ActionRepeatWrapper(env, repeat=action_repeat)
 
     return env
 

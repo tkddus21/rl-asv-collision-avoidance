@@ -30,4 +30,16 @@ def resolve_algo(name: str) -> type:
     return ALGOS[key]
 
 
-__all__ = ["ExpectedSarsa", "expected_q_numpy", "ALGOS", "DISCRETE_ONLY", "resolve_algo"]
+# YAML의 `policy.policy` 값 -> 정책 클래스.
+# SB3 기본 문자열("MlpPolicy" 등)은 그대로 통과시키고, 이 저장소가 추가한 것만 매핑한다.
+def resolve_policy(name: str):
+    """정책 문자열을 클래스로. 모르는 이름은 SB3에 그대로 넘긴다."""
+    if name == "DuelingMlpPolicy":
+        from src.algos.dueling import DuelingDQNPolicy
+
+        return DuelingDQNPolicy
+    return name
+
+
+__all__ = ["ExpectedSarsa", "expected_q_numpy", "ALGOS", "DISCRETE_ONLY",
+           "resolve_algo", "resolve_policy"]

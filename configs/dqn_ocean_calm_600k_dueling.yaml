@@ -1,0 +1,93 @@
+# dqn_ocean_calm_600k — 조건 C4: Dueling 신경망 (환경 무변경)
+#
+# 진단: 학습된 Q함수에서 상태가치가 결정정보를 180:1로 압도한다.
+#   |Q| 4.43  vs  정지-최선이동 격차 0.025 (0.6%)
+#   1등·2등 행동의 53%가 '가느냐 마느냐'(스로틀 다름)
+# 하나의 출력층이 4.43과 0.025를 함께 표현해야 해 상대오차 1%에 순위가 뒤집힌다.
+#
+# Dueling은 Q = V(s) + (A(s,a) - mean A)로 분리해 A 스트림이 행동 차이만 학습하게 한다.
+# 은닉층은 두 갈래가 공유하므로 파라미터가 거의 늘지 않는다(용량 효과 배제).
+#
+# **환경은 전혀 건드리지 않는다** — 다른 알고리즘과 동일 조건 비교가 유지된다.
+algo: dqn
+seed: 0
+total_timesteps: 600000
+env:
+  type: ocean
+  world_size_m: 2000.0
+  dt_s: 1.0
+  physics_substeps: 4
+  max_episode_time_s: 1800
+  goal_radius_m: 30.0
+  climate:
+    mode: fixed
+    fixed_regime: calm
+  ocean_field:
+    resolution: 32
+    update_interval_s: 60.0
+    current_correlation_length_m: 800.0
+    wind_correlation_length_m: 1500.0
+    wave_correlation_length_m: 1000.0
+  ship:
+    length_m: 30.0
+    max_speed_mps: 7.0
+    max_rudder_deg: 35
+    nomoto_T: 8.0
+    nomoto_K: 0.15
+    hs_limit_m: 3.0
+  traffic:
+    n_dynamic_ships: 4
+    reactive_fraction: 0.3
+  hazards:
+    n_static: 3
+    min_hazard_radius_m: 20.0
+  observation:
+    max_tracked_ships: 5
+    max_tracked_hazards: 3
+    forecast_points_m:
+    - 200
+    - 500
+    include_climate_onehot: true
+  reward:
+    shaping_alpha: 0.01
+    shaping_gamma: 1.0
+    cpa_safety_domain_m: 100.0
+    cpa_time_horizon_s: 120.0
+    cpa_penalty_scale: 5.0
+    seakeeping_penalty_scale: 2.0
+    fuel_cost_scale: 0.01
+    collision_penalty: -100.0
+    grounding_penalty: -100.0
+    goal_bonus: 100.0
+  discretize:
+    rudder_levels:
+    - -1.0
+    - -0.5
+    - -0.2
+    - 0.0
+    - 0.2
+    - 0.5
+    - 1.0
+    throttle_levels:
+    - 0.0
+    - 0.5
+    - 1.0
+policy:
+  policy: DuelingMlpPolicy
+  learning_rate: 0.0003
+  buffer_size: 200000
+  batch_size: 256
+  gamma: 0.99
+  train_freq: 4
+  gradient_steps: 1
+  target_update_interval: 1000
+  learning_starts: 5000
+  exploration_fraction: 0.15
+  exploration_final_eps: 0.1
+eval:
+  n_episodes: 50
+output:
+  model_path: results/models/dqn_ocean_calm_600k_dueling.zip
+  log_dir: results/logs/dqn_ocean_calm_600k_dueling
+  checkpoints:
+  - 300000

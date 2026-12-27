@@ -1,0 +1,101 @@
+# sarsa_ocean_calm_600k — 조건 C2: 행동 반복 (한 결정을 5스텝 유지)
+#
+# 진단: 정지/전진 결정이 |Q| 4.43 대비 0.025(0.6%) 마진으로 이뤄진다.
+# 상태 가치가 결정 정보를 180:1로 압도해 argmax가 잡음에 좌우된다.
+# 한 결정을 5스텝 유지하면 그 결정의 무게가 커진다 — 전타 좌/우를
+# 5스텝 유지하면 60스텝 뒤 위치 차이가 54 m -> 254 m(4.7배)였다.
+#
+# **예산 환산 주의**: SB3의 total_timesteps는 래퍼 기준 '결정 횟수'를 센다.
+# 환경 스텝을 baseline과 같은 600k로 맞추려면 120k 결정이어야 한다.
+# 경사 갱신 횟수도 baseline과 같게 맞춘다(gradient_steps 5배).
+#   환경 스텝   120,000 x 5 = 600,000  (baseline과 동일)
+#   경사 갱신   120,000/4 x 5 = 150,000  (baseline과 동일)
+#   리플레이    200,000 환경스텝 -> 40,000 결정
+#   eps 감쇠    0.15 x 120,000 x 5 = 90,000 환경스텝 (baseline과 동일)
+#
+# 이 환산이 필요해 가치기반(DQN·SARSA)에만 적용한다. 정책경사는 롤아웃 길이와
+# 갱신 횟수를 동시에 맞출 수 없어 교란이 생기고, 애초에 A2C는 시간초과 0.00으로
+# 이 문제가 없다.
+algo: sarsa
+seed: 0
+total_timesteps: 120000
+env:
+  type: ocean
+  world_size_m: 2000.0
+  dt_s: 1.0
+  physics_substeps: 4
+  max_episode_time_s: 1800
+  goal_radius_m: 30.0
+  climate:
+    mode: fixed
+    fixed_regime: calm
+  ocean_field:
+    resolution: 32
+    update_interval_s: 60.0
+    current_correlation_length_m: 800.0
+    wind_correlation_length_m: 1500.0
+    wave_correlation_length_m: 1000.0
+  ship:
+    length_m: 30.0
+    max_speed_mps: 7.0
+    max_rudder_deg: 35
+    nomoto_T: 8.0
+    nomoto_K: 0.15
+    hs_limit_m: 3.0
+  traffic:
+    n_dynamic_ships: 4
+    reactive_fraction: 0.3
+  hazards:
+    n_static: 3
+    min_hazard_radius_m: 20.0
+  observation:
+    max_tracked_ships: 5
+    max_tracked_hazards: 3
+    forecast_points_m:
+    - 200
+    - 500
+    include_climate_onehot: true
+  reward:
+    shaping_alpha: 0.01
+    shaping_gamma: 1.0
+    cpa_safety_domain_m: 100.0
+    cpa_time_horizon_s: 120.0
+    cpa_penalty_scale: 5.0
+    seakeeping_penalty_scale: 2.0
+    fuel_cost_scale: 0.01
+    collision_penalty: -100.0
+    grounding_penalty: -100.0
+    goal_bonus: 100.0
+  discretize:
+    rudder_levels:
+    - -1.0
+    - -0.5
+    - -0.2
+    - 0.0
+    - 0.2
+    - 0.5
+    - 1.0
+    throttle_levels:
+    - 0.0
+    - 0.5
+    - 1.0
+  action_repeat: 5
+policy:
+  policy: MlpPolicy
+  learning_rate: 0.0003
+  buffer_size: 40000
+  batch_size: 256
+  gamma: 0.99
+  train_freq: 4
+  gradient_steps: 5
+  target_update_interval: 200
+  learning_starts: 1000
+  exploration_fraction: 0.15
+  exploration_final_eps: 0.1
+eval:
+  n_episodes: 50
+output:
+  model_path: results/models/sarsa_ocean_calm_600k_rep5.zip
+  log_dir: results/logs/sarsa_ocean_calm_600k_rep5
+  checkpoints:
+  - 60000
