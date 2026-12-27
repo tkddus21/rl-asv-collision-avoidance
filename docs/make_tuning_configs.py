@@ -29,12 +29,18 @@ def wide_risk(cfg):       # 좌회전을 벌하는 위험 구간을 TCPA 120초 
     cfg["env"]["reward"]["colregs"]["risk_horizon_s"] = 300.0
 
 
+def roles_obs(cfg):       # 관측에 현재 충돌 위험 판정 4개를 붙인다 (가설 c)
+    cfg["env"].setdefault("observation", {})["include_risk_roles"] = True
+
+
 def plain_enc(cfg):       # 조우 배만 켜고 새 벌점은 모두 끈다 (관측 72개, 기존 보상과 같음)
     cfg["env"]["reward"]["colregs"]["enabled"] = False
     cfg["env"]["reward"]["cross_track"]["enabled"] = False
 
 
-ARMS = {"plain": [plain_enc], "nostop": [nostop], "stoppen": [stop_penalty], "port5": [port_x5], "wide": [wide_risk],
+ARMS = {"wide_nostop": [wide_risk, nostop], "wide_stoppen": [wide_risk, stop_penalty],
+        "wide_roles": [wide_risk, roles_obs], "wide_roles_stoppen": [wide_risk, roles_obs, stop_penalty],
+        "plain": [plain_enc], "nostop": [nostop], "stoppen": [stop_penalty], "port5": [port_x5], "wide": [wide_risk],
         # 합친 팔은 단일 팔 결과를 본 뒤 필요한 것만 만든다
         "port5wide": [port_x5, wide_risk], "port5wide_nostop": [port_x5, wide_risk, nostop],
         "port5wide_stoppen": [port_x5, wide_risk, stop_penalty]}

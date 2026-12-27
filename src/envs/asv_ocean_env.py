@@ -15,7 +15,8 @@ import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
 
-from src.envs.ocean.colregs import NO_PORT_TURN_ROLES, CollisionRiskTracker
+from src.envs.ocean.colregs import (CROSSING_GIVE_WAY, CROSSING_STAND_ON, HEAD_ON, NO_PORT_TURN_ROLES,
+                                    OVERTAKING, CollisionRiskTracker)
 from src.envs.ocean.encounter import (
     DEFAULT_ENCOUNTER,
     ENCOUNTER_TYPES,
@@ -41,6 +42,7 @@ _CLIMATE_NAMES = list(CLIMATE_REGISTRY.keys())
 
 # 관측 블록 차원 상수 — __init__(observation_space 계산)과 _get_obs()가 항상 일치하도록
 # 여기 한 곳에서만 정의한다.
+_ROLE_OBS_ORDER = (HEAD_ON, CROSSING_GIVE_WAY, CROSSING_STAND_ON, OVERTAKING)
 _OWN_BLOCK_DIM = 7       # dist, bearing(sin,cos), speed, r, heading(sin,cos)
 _LOCAL_OCEAN_DIM = 9     # current(speed,sin,cos) + wind(speed,sin,cos) + wave(hs,sin,cos)
 _HAZARD_FIELD_DIM = 3    # dist, bearing(sin,cos)
@@ -79,6 +81,9 @@ _DEFAULT_OBSERVATION: dict[str, Any] = {
     "max_tracked_hazards": 3,
     "forecast_points_m": [200.0, 500.0],
     "include_climate_onehot": True,
+    # True면 관측 맨 뒤에 현재 고정된 충돌 위험 판정 4개(마주침, 피할 의무 횡단, 상대가 피할 횡단,
+    # 추월)의 유무를 0/1로 붙인다. 충돌 위험 추적기가 필요하다(조우/COLREGs/이탈 중 하나를 켠다).
+    "include_risk_roles": False,
 }
 _DEFAULT_REWARD: dict[str, Any] = {
     "shaping_alpha": 0.01,
@@ -227,7 +232,8 @@ class ASVOceanEnv(gym.Env):
         self._use_colregs = bool(self.colregs_cfg["enabled"])
         self._use_cross_track = bool(self.cross_track_cfg["enabled"])
         self._risk: CollisionRiskTracker | None = None
-        if self._use_encounter or self._use_colregs or self._use_cross_track:
+        self._use_role_obs = bool(self.observation_cfg["include_risk_roles"])
+        if self._use_encounter or self._use_colregs or self._use_cross_track or self._use_role_obs:
             self._risk = CollisionRiskTracker(
                 enter_dcpa_m=self.colregs_cfg["risk_enter_dcpa_m"] or self.reward_cfg["cpa_safety_domain_m"],
                 horizon_s=self.colregs_cfg["risk_horizon_s"] or self.reward_cfg["cpa_time_horizon_s"],
@@ -252,6 +258,7 @@ class ASVOceanEnv(gym.Env):
             + _HAZARD_FIELD_DIM * self._k_hazard
             + _SHIP_FIELD_DIM * self._k_ship
             + (1 if self._use_cross_track else 0)
+            + (len(_ROLE_OBS_ORDER) if self._use_role_obs else 0)
         )
         self.observation_space = spaces.Box(low=-1.0, high=1.0, shape=(obs_dim,), dtype=np.float32)
 
@@ -590,6 +597,9 @@ class ASVOceanEnv(gym.Env):
         if self._use_cross_track:
             # 기존 관측의 위치가 바뀌지 않도록 맨 뒤에 붙인다. 양수 = 항로의 우현 쪽
             blocks.append(np.array([self._cross_track_error() / self.cross_track_cfg["saturation_m"]]))
+        if self._use_role_obs:
+            active = set(self._risk.active_roles().values())
+            blocks.append(np.array([1.0 if role in active else 0.0 for role in _ROLE_OBS_ORDER]))
         obs = np.concatenate(blocks).astype(np.float32)
         return np.clip(obs, -1.0, 1.0)
 

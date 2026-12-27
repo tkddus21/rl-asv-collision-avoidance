@@ -440,3 +440,18 @@ def test_wider_risk_window_starts_the_encounter_earlier():
                 first[name] = t
                 break
     assert first["wide"] < first["base"]
+
+
+def test_risk_role_observation_adds_four_flags_and_marks_the_active_role():
+    base = _env({"types": [enc.HEAD_ON]}, COLREGS_ON, n_ships=0)
+    env = _env({"types": [enc.HEAD_ON]}, COLREGS_ON, n_ships=0, observation={"include_risk_roles": True})
+    assert env.observation_space.shape[0] == base.observation_space.shape[0] + 4
+    env.reset(seed=3)
+    seen = set()
+    for _ in range(300):
+        obs, *_, info = env.step(STRAIGHT)
+        if info["collision_risk_roles"]:
+            seen.add(tuple(obs[-4:]))
+            break
+    assert (1.0, 0.0, 0.0, 0.0) in seen          # 마주침 판정이 첫 번째 칸에 켜진다
+    assert tuple(env.reset(seed=3)[0][-4:]) == (0.0, 0.0, 0.0, 0.0)

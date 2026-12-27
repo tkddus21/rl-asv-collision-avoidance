@@ -1,0 +1,105 @@
+# a2c_ocean_calm_discrete_encounter_600k + 조정 팔 'wide_roles_stoppen' (docs/make_tuning_configs.py로 생성, docs/reward_tuning.md 참고)
+algo: a2c
+seed: 0
+total_timesteps: 600000
+env:
+  type: ocean
+  world_size_m: 2000.0
+  dt_s: 1.0
+  physics_substeps: 4
+  max_episode_time_s: 1800
+  goal_radius_m: 30.0
+  climate:
+    mode: fixed
+    fixed_regime: calm
+  ocean_field:
+    resolution: 32
+    update_interval_s: 60.0
+    current_correlation_length_m: 800.0
+    wind_correlation_length_m: 1500.0
+    wave_correlation_length_m: 1000.0
+  ship:
+    length_m: 30.0
+    max_speed_mps: 7.0
+    max_rudder_deg: 35
+    nomoto_T: 8.0
+    nomoto_K: 0.15
+    hs_limit_m: 3.0
+  traffic:
+    n_dynamic_ships: 4
+    reactive_fraction: 0.3
+    encounter:
+      enabled: true
+      types:
+      - head_on
+      - crossing_starboard
+      - crossing_port
+      - overtaking
+      avoid: false
+      avoid_tcpa_s: 60.0
+      avoid_turn_deg: 30.0
+  hazards:
+    n_static: 3
+    min_hazard_radius_m: 20.0
+  observation:
+    max_tracked_ships: 5
+    max_tracked_hazards: 3
+    forecast_points_m:
+    - 200
+    - 500
+    include_climate_onehot: true
+    include_risk_roles: true
+  reward:
+    shaping_alpha: 0.01
+    shaping_gamma: 1.0
+    cpa_safety_domain_m: 100.0
+    cpa_time_horizon_s: 120.0
+    cpa_penalty_scale: 5.0
+    seakeeping_penalty_scale: 2.0
+    fuel_cost_scale: 0.01
+    collision_penalty: -100.0
+    grounding_penalty: -100.0
+    goal_bonus: 100.0
+    colregs:
+      enabled: true
+      penalty_scale: 1.0
+      deadband: 0.1
+      risk_horizon_s: 300.0
+    cross_track:
+      enabled: true
+      max_penalty: 0.02
+      saturation_m: 200.0
+      risk_weight: 0.0
+    stop_penalty:
+      enabled: true
+      scale: 0.1
+      threshold: 0.01
+  discretize:
+    rudder_levels:
+    - -1.0
+    - -0.5
+    - -0.2
+    - 0.0
+    - 0.2
+    - 0.5
+    - 1.0
+    throttle_levels:
+    - 0.0
+    - 0.5
+    - 1.0
+policy:
+  policy: MlpPolicy
+  learning_rate: 0.0003
+  n_steps: 32
+  gamma: 0.99
+  gae_lambda: 0.95
+  ent_coef: 0.01
+  vf_coef: 0.5
+  max_grad_norm: 0.5
+eval:
+  n_episodes: 50
+output:
+  model_path: results/models/a2c_ocean_calm_discrete_encounter_wide_roles_stoppen_600k.zip
+  log_dir: results/logs/a2c_ocean_calm_discrete_encounter_wide_roles_stoppen_600k
+  checkpoints:
+  - 300000
