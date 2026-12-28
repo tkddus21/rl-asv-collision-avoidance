@@ -100,8 +100,8 @@ policy:
 eval:
   n_episodes: 50
 output:
-  model_path: results/models/a2c_ocean_calm_discrete_encounter_wide_roles_stoppen_600k.zip
-  log_dir: results/logs/a2c_ocean_calm_discrete_encounter_wide_roles_stoppen_600k
+  model_path: results/models/a2c_ocean_calm_discrete_encounter_wide_roles_stoppen_lockavoid_600k.zip
+  log_dir: results/logs/a2c_ocean_calm_discrete_encounter_wide_roles_stoppen_lockavoid_600k
   checkpoints:
   - 300000
 run_name: a2c_ocean_calm_discrete_encounter_wide_roles_stoppen_lockavoid

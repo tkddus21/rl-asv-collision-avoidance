@@ -103,8 +103,8 @@ policy:
 eval:
   n_episodes: 50
 output:
-  model_path: results/models/sarsa_ocean_calm_encounter_h_wrs_600k.zip
-  log_dir: results/logs/sarsa_ocean_calm_encounter_h_wrs_600k
+  model_path: results/models/sarsa_ocean_calm_encounter_h_wrs_lockavoid_600k.zip
+  log_dir: results/logs/sarsa_ocean_calm_encounter_h_wrs_lockavoid_600k
   checkpoints:
   - 300000
 run_name: sarsa_ocean_calm_encounter_h_wrs_lockavoid

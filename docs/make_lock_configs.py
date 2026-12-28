@@ -26,6 +26,13 @@ for b in BASES:
             col["pass_penalty"] = 100.0
         cfg["env"]["traffic"]["encounter"]["avoid"] = avoid
         cfg["run_name"] = f"{ref['run_name']}_{suffix}" if "run_name" in ref else f"{b}_{suffix}"
-        out = ROOT / f"configs/{b}_{suffix}_600k.yaml"
+        # 기본 설정의 모델·로그 경로를 그대로 두면 변형끼리 같은 모델 파일을 덮어쓴다 (한 번 겪은 사고)
+        run = f"{b}_{suffix}_600k"
+        out_cfg = cfg.setdefault("output", {})
+        if "model_path" in out_cfg:
+            out_cfg["model_path"] = f"results/models/{run}.zip"
+        if "log_dir" in out_cfg:
+            out_cfg["log_dir"] = f"results/logs/{run}"
+        out = ROOT / f"configs/{run}.yaml"
         out.write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
         print("wrote", out.name)
