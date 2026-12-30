@@ -18,6 +18,7 @@ from gymnasium import spaces
 
 from src.algos import resolve_algo
 from src.baselines import BASELINES
+from src.envs.ocean.fields import CLIMATE_REGISTRY
 from src.utils import load_config, make_env, resolve_run
 
 # 학습 환경은 reset(seed=학습시드)로 시작한다. 평가 시드가 학습 시드와 겹치면 첫 학습
@@ -31,7 +32,11 @@ _ENC = {"encounter_ships": [1, 3], "encounter_weather": True,
 _PAPER = {"encounter_ships": None, "encounter_weather": False,
           "reaction_turn": "port", "boundary": "clip"}
 CONDITIONS: dict[str, dict[str, Any]] = {
-    "encounter": {"traffic": {"n_dynamic_ships": 4, **_ENC}},             # 학습과 같은 분포
+    "encounter": {"traffic": {"n_dynamic_ships": 4, **_ENC}},             # 학습과 같은 분포(평온·보통 반반)
+    "calm": {
+        "traffic": {"n_dynamic_ships": 4, **_ENC},
+        "climate": {"mode": "fixed", "fixed_regime": "calm"},
+    },
     "encounter4": {"traffic": {"n_dynamic_ships": 4, **_ENC, "encounter_ships": 4}},
     "ships8": {"traffic": {"n_dynamic_ships": 8, **_ENC}},
     "ships16": {"traffic": {"n_dynamic_ships": 16, **_ENC}},
@@ -39,7 +44,10 @@ CONDITIONS: dict[str, dict[str, Any]] = {
         "traffic": {"n_dynamic_ships": 4, **_ENC},
         "climate": {"mode": "fixed", "fixed_regime": "moderate"},
     },
-    "original": {"traffic": {"n_dynamic_ships": 4, **_PAPER}},  # 학술대회 논문 조건
+    "original": {  # 학술대회 논문의 타선과 날씨
+        "traffic": {"n_dynamic_ships": 4, **_PAPER},
+        "climate": {"mode": "fixed", "fixed_regime": "calm"},
+    },
 }
 BASELINE_CONFIG = "configs/enc_a2c_c.yaml"  # 기준선은 연속 행동 설정의 환경에서 굴린다
 
@@ -51,21 +59,30 @@ def condition_env_config(env_config: dict[str, Any], condition: str) -> dict[str
     return cfg
 
 
-def _hide_regime(obs, env):
-    """기후 one-hot을 학습 때의 값(calm)으로 되돌린다.
+def trained_regimes(env_config: dict[str, Any]) -> list[str]:
+    """이 설정으로 학습할 때 나오는 날씨 (CLIMATE_REGISTRY 순서)."""
+    climate = env_config.get("climate", {})
+    if climate.get("mode") == "fixed":
+        return [climate["fixed_regime"]]
+    weights = climate.get("weights") or dict.fromkeys(CLIMATE_REGISTRY, 1.0)
+    return [name for name in CLIMATE_REGISTRY if weights.get(name, 0.0) > 0.0]
 
-    calm에서만 학습한 정책은 moderate 입력의 가중치를 한 번도 갱신하지 않았다. 그대로 두면
-    기상 변화의 영향에 초기화 난수의 영향이 섞인다.
+
+def _hide_regime(obs, env, trained: list[str]):
+    """학습 때 나오지 않은 날씨라면 기후 one-hot을 학습한 날씨의 값으로 바꾼다.
+
+    학습에 없던 날씨 입력은 가중치가 한 번도 갱신되지 않았다. 그대로 두면 기상 변화의 영향에
+    초기화 난수의 영향이 섞인다. 학습한 날씨는 정책이 배운 대로 그대로 보여 준다.
     """
     u = env.unwrapped
-    if not u._n_climate:
+    if not u._n_climate or u._climate.name in trained:
         return obs
     from src.envs.asv_ocean_env import _LOCAL_OCEAN_DIM, _OWN_BLOCK_DIM
 
     i = _OWN_BLOCK_DIM + _LOCAL_OCEAN_DIM + 2 * len(u.observation_cfg["forecast_points_m"])
     obs = obs.copy()
     obs[i:i + u._n_climate] = 0.0
-    obs[i] = 1.0  # CLIMATE_REGISTRY의 첫 항목이 calm
+    obs[i + list(CLIMATE_REGISTRY).index(trained[-1])] = 1.0
     return obs
 
 
@@ -87,7 +104,7 @@ def run_episodes(act, env, n_episodes: int) -> list[dict[str, Any]]:
             obs, reward, terminated, truncated, info = env.step(act(obs))
             total += float(reward)
             done = terminated or truncated
-        rows.append({"episode_seed": seed, "outcome": outcome_of(info), "return": total,
+        rows.append({"episode_seed": seed, "climate": info["climate_regime"], "outcome": outcome_of(info), "return": total,
                      "steps": info["step_count"], **info["episode_stats"]})
     return rows
 
@@ -100,9 +117,10 @@ def evaluate_condition(model, baseline: str | None, env_config: dict, condition:
         return run_episodes(lambda _obs: policy.act(), env, n_episodes)
 
     discrete = isinstance(env.action_space, spaces.Discrete)
+    trained = trained_regimes(env_config)
 
     def act(obs):
-        action, _ = model.predict(_hide_regime(obs, env), deterministic=True)
+        action, _ = model.predict(_hide_regime(obs, env, trained), deterministic=True)
         return int(action) if discrete else action
 
     return run_episodes(act, env, n_episodes)

@@ -1,5 +1,5 @@
-# 논문지 확장 본 비교: ppo_ocean_calm_600k.yaml에 조우 선박 1~3척만 추가
-# 평가는 src/eval_matrix.py가 한다 (200 에피소드, 여섯 조건)
+# 논문지 확장 본 비교: ppo_ocean_calm_600k.yaml에 조우 선박, 날씨(평온·보통), 시뮬레이터 수정
+# 평가는 src/eval_matrix.py가 한다 (200 에피소드, 일곱 조건)
 algo: ppo
 seed: 0
 total_timesteps: 600000
@@ -11,8 +11,10 @@ env:
   max_episode_time_s: 1800
   goal_radius_m: 30.0
   climate:
-    mode: fixed
-    fixed_regime: calm
+    mode: random
+    weights:
+      calm: 0.5
+      moderate: 0.5
   ocean_field:
     resolution: 32
     update_interval_s: 60.0

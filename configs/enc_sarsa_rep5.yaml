@@ -11,8 +11,10 @@ env:
   max_episode_time_s: 1800
   goal_radius_m: 30.0
   climate:
-    mode: fixed
-    fixed_regime: calm
+    mode: random
+    weights:
+      calm: 0.5
+      moderate: 0.5
   ocean_field:
     resolution: 32
     update_interval_s: 60.0

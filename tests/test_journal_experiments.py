@@ -8,7 +8,9 @@ import pytest
 from src import run_journal, summarize_journal
 from src.baselines import AvoidancePolicy, StraightPolicy
 from src.envs.asv_ocean_env import ASVOceanEnv
-from src.eval_matrix import CONDITIONS, EVAL_SEED_BASE, condition_env_config, run_episodes
+from src.eval_matrix import (
+    CONDITIONS, EVAL_SEED_BASE, _hide_regime, condition_env_config, run_episodes, trained_regimes,
+)
 from src.utils import load_config, make_env
 
 CONFIGS = pathlib.Path(__file__).resolve().parent.parent / "configs"
@@ -118,6 +120,7 @@ def test_avoidance_needed_in_encounters():
 
 def test_main_configs_share_env_and_differ_from_paper_only_by_the_simulator_options():
     paper = _config("dqn_ocean_calm_600k")["env"]
+    paper["climate"] = {"mode": "random", "weights": {"calm": 0.5, "moderate": 0.5}}
     paper["traffic"] |= {"encounter_ships": [1, 3], "encounter_weather": True,
                          "reaction_turn": "starboard", "boundary": "respawn"}
     paper["ship"] |= {"nomoto_T": 12.0, "nomoto_K": 0.233,
@@ -157,6 +160,29 @@ def test_every_stage_config_exists_with_its_own_model_path():
     assert len(paths) == len(names) == 20
     pilot_seeds = set(run_journal.STAGES["pilot"][1])
     assert not pilot_seeds & set(run_journal.STAGES["main"][1])
+
+
+def test_training_mixes_calm_and_moderate_and_eval_shows_the_trained_weather():
+    cfg = _config("enc_a2c_c")["env"]
+    env = make_env(cfg)
+    names = [env.reset(seed=s)[1]["climate_regime"] for s in range(60)]
+    assert set(names) == {"calm", "moderate"} and 15 <= names.count("calm") <= 45
+    assert trained_regimes(cfg) == ["calm", "moderate"]
+    for condition in ("calm", "moderate"):
+        fixed = make_env(condition_env_config(cfg, condition))
+        obs, info = fixed.reset(seed=0)
+        assert info["climate_regime"] == condition
+        assert _hide_regime(obs, fixed, ["calm", "moderate"]) is obs
+
+
+def test_weather_never_seen_in_training_is_hidden():
+    cfg = _config("dqn_ocean_calm_600k")["env"]
+    assert trained_regimes(cfg) == ["calm"]
+    seen, unseen = (make_env(condition_env_config(cfg, c)) for c in ("calm", "moderate"))
+    calm_obs, obs = seen.reset(seed=0)[0], unseen.reset(seed=0)[0]
+    hidden = _hide_regime(obs, unseen, ["calm"])
+    changed = np.flatnonzero(hidden != obs)
+    assert len(changed) == 2 and np.array_equal(hidden[changed], calm_obs[changed])
 
 
 def test_conditions_keep_wrappers_and_do_not_mutate_the_config():

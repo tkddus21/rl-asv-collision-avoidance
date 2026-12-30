@@ -37,11 +37,13 @@ python -m src.summarize_journal --condition encounter --compare enc_dqn enc_dqn_
 
 | 이름 | 내용 |
 | --- | --- |
-| `enc_{a2c_c,a2c_d,ppo_c,ppo_d,dqn,sarsa}` | 논문의 6개 설정. 바뀐 점은 조우 선박 1~3척과 아래 시뮬레이터 수정뿐이다 |
+| `enc_{a2c_c,a2c_d,ppo_c,ppo_d,dqn,sarsa}` | 논문의 6개 설정. 바뀐 점은 조우 선박 1~3척, 학습 날씨, 아래 시뮬레이터 수정뿐이다 |
 | `enc_{dqn,sarsa}_time` | 매 스텝 시간 벌점 |
 | `enc_{dqn,sarsa}_nostop` | 스로틀 0 행동 제거 |
 | `enc_{dqn,sarsa}_rep5` | 한 행동을 5스텝 유지. 환경 스텝 60만과 갱신 횟수는 같다 |
 | `enc_{dqn,sarsa}_rep5g` | `rep5`에서 할인율을 0.99^5 = 0.951로 낮춘 대조군. 행동 유지의 효과와 할인 지평이 길어진 효과를 나눈다 |
+
+학습 날씨는 에피소드마다 평온과 보통을 반반으로 뽑는다. 폭풍은 파도 벌점이 도착 보상보다 훨씬 커서 뺐다.
 
 ## 시뮬레이터 수정
 
@@ -105,10 +107,10 @@ python -m src.summarize_journal --condition encounter --compare enc_dqn enc_dqn_
 
 | 조건 | 내용 |
 | --- | --- |
-| `encounter` | 학습 분포와 같은 조우 1~3척 |
-| `encounter4` | 4척 모두 조우 |
-| `ships8`, `ships16` | 선박 수 증가 |
-| `moderate` | 해상 상태 악화 |
-| `original` | 학술대회 논문의 과제 |
+| `encounter` | 학습 분포와 같은 조우 1~3척, 평온과 보통 반반 |
+| `calm`, `moderate` | 조우는 같고 날씨를 하나로 고정 |
+| `encounter4` | 4척 모두 조우 (날씨는 반반) |
+| `ships8`, `ships16` | 선박 수 증가 (날씨는 반반) |
+| `original` | 학술대회 논문의 타선과 날씨(평온) |
 
 통계 단위는 학습 시드다. 신뢰구간은 시드 부트스트랩, 검정은 짝지은 부호 뒤집기 순열 검정에 Holm 보정을 쓴다.
