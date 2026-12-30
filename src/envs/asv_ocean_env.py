@@ -15,6 +15,7 @@ import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
 
+from src.envs.ocean.encounter import nominal_travel_distance, place_encounters
 from src.envs.ocean.fields import CLIMATE_REGISTRY, OceanState, sample_climate_regime
 from src.envs.ocean.rewards import (
     closest_point_of_approach,
@@ -61,6 +62,9 @@ _DEFAULT_TRAFFIC: dict[str, Any] = {
     "n_dynamic_ships": 4,
     "reactive_fraction": 0.3,
     "reaction_radius_m": 200.0,
+    # 자선 항로를 가로지르도록 배치할 타선 수. None이면 전부 무작위 배치(기존 과제)이고,
+    # 정수 n이면 항상 n척, [lo, hi]면 에피소드마다 균등하게 뽑는다. 나머지는 무작위 배치.
+    "encounter_ships": None,
 }
 _DEFAULT_HAZARDS: dict[str, Any] = {"n_static": 3, "min_hazard_radius_m": 20.0}
 _DEFAULT_OBSERVATION: dict[str, Any] = {
@@ -83,6 +87,8 @@ _DEFAULT_REWARD: dict[str, Any] = {
     "collision_penalty": -100.0,
     "grounding_penalty": -100.0,
     "goal_bonus": 100.0,
+    # 스텝당 시간 벌점(양수로 지정). 0이면 기존 보상과 동일하다.
+    "time_penalty": 0.0,
 }
 
 
@@ -91,6 +97,40 @@ def _merged(overrides: dict[str, Any] | None, defaults: dict[str, Any]) -> dict[
     if overrides:
         merged.update(overrides)
     return merged
+
+
+class _EpisodeStats:
+    """에피소드 단위 행동 통계.
+
+    행동 반복 래퍼 바깥에서는 중간 스텝의 info가 보이지 않으므로 환경 안에서 센다.
+    그래야 결정 주기가 다른 정책끼리 정지율을 같은 기준(환경 스텝)으로 비교할 수 있다.
+    """
+
+    STOP_THROTTLE = 0.01
+    SLOW_SPEED_MPS = 0.5
+
+    def __init__(self) -> None:
+        self.n = self.stop = self.slow = 0
+        self.speed_sum = self.path_m = 0.0
+        self.min_ship_m = float("inf")
+
+    def update(self, throttle: float, speed: float, ship_dist: float, moved: np.ndarray) -> None:
+        self.n += 1
+        self.stop += throttle <= self.STOP_THROTTLE
+        self.slow += speed < self.SLOW_SPEED_MPS
+        self.speed_sum += speed
+        self.path_m += float(np.hypot(*moved))
+        self.min_ship_m = min(self.min_ship_m, ship_dist)
+
+    def summary(self, n_encounters: int) -> dict[str, float]:
+        return {
+            "stop_ratio": self.stop / self.n,       # 스로틀 0을 명령한 비율
+            "slow_ratio": self.slow / self.n,       # 실제 대수속도가 0.5 m/s 미만인 비율
+            "mean_speed_mps": self.speed_sum / self.n,
+            "path_length_m": self.path_m,
+            "min_ship_distance_m": self.min_ship_m,
+            "n_encounters": n_encounters,
+        }
 
 
 class ASVOceanEnv(gym.Env):
@@ -196,6 +236,9 @@ class ASVOceanEnv(gym.Env):
         self._step_count = 0
         self._prev_dist_to_goal = 0.0
         self._renderer = None
+        self._nominal_distance: np.ndarray | None = None
+        self._n_encounters = 0
+        self._stats = _EpisodeStats()
 
     # ------------------------------------------------------------------ reset
 
@@ -208,6 +251,7 @@ class ASVOceanEnv(gym.Env):
             self._traffic.rng = self._rng
         self._sim_time = 0.0
         self._step_count = 0
+        self._stats = _EpisodeStats()
 
         if self.climate_cfg["mode"] == "fixed":
             self._climate = CLIMATE_REGISTRY[self.climate_cfg["fixed_regime"]]
@@ -244,11 +288,27 @@ class ASVOceanEnv(gym.Env):
         self._own = ShipState(x=float(start[0]), y=float(start[1]), heading_rad=heading0, u_mps=0.0, r_rad_s=0.0)
 
         self._traffic.reset(exclude_zones=exclude)
+        self._place_encounters(start, goal)
 
         own_pos = np.array([self._own.x, self._own.y])
         self._prev_dist_to_goal = float(np.hypot(*(self._goal - own_pos)))
 
         return self._get_obs(), self._get_info()
+
+    def _place_encounters(self, start: np.ndarray, goal: np.ndarray) -> None:
+        """설정된 수만큼 타선을 자선 항로와 만나는 위치로 옮긴다 (encounter.py 참고)."""
+        self._n_encounters = 0
+        spec = self.traffic_cfg["encounter_ships"]
+        if spec is None:  # 난수를 소비하지 않아 기존 과제의 에피소드가 그대로 유지된다
+            return
+        n = int(spec) if np.isscalar(spec) else int(self._rng.integers(spec[0], spec[1] + 1))
+        if self._nominal_distance is None:
+            self._nominal_distance = nominal_travel_distance(
+                self.ship_params, self.max_episode_time_s, self.dt_s
+            )
+        self._n_encounters = place_encounters(
+            self._traffic, n, start, goal, self._nominal_distance, self.dt_s, self._rng
+        )
 
     def _sample_free_point(
         self, exclude_zones: list[tuple[np.ndarray, float]], min_radius: float = 0.0
@@ -322,6 +382,9 @@ class ASVOceanEnv(gym.Env):
         info["reward_breakdown"] = breakdown
         finite_dists = [d for d in (min_ship_dist, min_hazard_dist) if np.isfinite(d)]
         info["min_obstacle_distance"] = min(finite_dists) if finite_dists else float("inf")
+        self._stats.update(throttle_cmd, self._own.u_mps, min_ship_dist, own_pos - pos)
+        if terminated or truncated:
+            info["episode_stats"] = self._stats.summary(self._n_encounters)
 
         return self._get_obs(), reward, terminated, truncated, info
 
@@ -362,11 +425,14 @@ class ASVOceanEnv(gym.Env):
         elif collision:
             terminal += rc["collision_penalty"]
 
-        total = shaping + cpa_total + sea_penalty + fuel + terminal
+        time_cost = -float(rc["time_penalty"])
+        total = shaping + cpa_total + sea_penalty + fuel + terminal + time_cost
         breakdown = {
             "shaping": shaping, "cpa": cpa_total, "seakeeping": sea_penalty,
             "fuel": fuel, "terminal": terminal,
         }
+        if time_cost:  # 0이면 키를 넣지 않는다 — 기존 기록 형식(5항목)을 유지하기 위해
+            breakdown["time"] = time_cost
         return float(total), breakdown
 
     # -------------------------------------------------------------- 관측 구성
