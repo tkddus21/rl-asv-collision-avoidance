@@ -57,6 +57,7 @@ _DEFAULT_SHIP: dict[str, Any] = {
     "nomoto_T": 8.0,
     "nomoto_K": 0.15,
     "nomoto_ref_speed_mps": None,  # 값을 주면 회전 성능이 속력에 따라 달라진다 (ship_dynamics.py)
+    "turn_drag_coef": 0.0,
     "surge_time_const_s": 15.0,
     # 항력 계수 캘리브레이션 근거는 ship_dynamics.ShipParams 주석 참고
     "water_drag_coef": 0.002,
@@ -204,6 +205,7 @@ class ASVOceanEnv(gym.Env):
             nomoto_T=ship_cfg["nomoto_T"],
             nomoto_K=ship_cfg["nomoto_K"],
             nomoto_ref_speed_mps=ship_cfg["nomoto_ref_speed_mps"],
+            turn_drag_coef=ship_cfg["turn_drag_coef"],
             surge_time_const_s=ship_cfg["surge_time_const_s"],
             water_drag_coef=ship_cfg["water_drag_coef"],
             wind_drag_coef=ship_cfg["wind_drag_coef"],

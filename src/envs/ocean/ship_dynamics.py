@@ -27,6 +27,8 @@ class ShipParams:
     # 그 속력에서의 값으로 보고 K는 속력에 비례, T는 반비례하게 바꾼다. 그러면 선회권의 크기(배 길이의
     # 배수)가 속력과 거의 무관해져 실제 배와 같아진다. 값의 근거는 docs/journal-experiments.md 참고.
     nomoto_ref_speed_mps: float | None = None
+    # 선회 중 감속. 0이면 돌아도 느려지지 않는다(논문 때의 동작). 값의 근거는 위와 같은 문서 참고.
+    turn_drag_coef: float = 0.0
     surge_time_const_s: float = 15.0  # 추력 -> 속도 1차 지연 시정수
     # 항력 계수는 추력항의 최대 가속(max_speed/surge_time_const ≈ 0.47 m/s²)과 균형이
     # 맞도록 캘리브레이션되어 있다. 전속·무교란 평형 속도 ≈ 5.9 m/s (max의 84%),
@@ -119,7 +121,14 @@ def step_ship(
         wind_resistance = params.wind_drag_coef * rel_wind_speed**2
 
         drag = params.water_drag_coef * u * abs(u)
-        u_dot = (u_target - u) / params.surge_time_const_s - drag - wind_resistance - wave_resistance
+        # 선회 저항: 감속 비율이 (배 길이 / 선회반경)^2에 비례한다. 멈출 무렵의 0 나눗셈만 막는다.
+        turn_resistance = (
+            params.turn_drag_coef * (params.length_m * r) ** 2 / max(u, MIN_YAW_DAMPING_SPEED_MPS)
+        )
+        u_dot = (
+            (u_target - u) / params.surge_time_const_s
+            - drag - wind_resistance - wave_resistance - turn_resistance
+        )
         u = max(u + u_dot * h, 0.0)
 
         # 대지속도 = 선체기준 속도(헤딩 방향으로 회전) + 해류(운동학적 표류)

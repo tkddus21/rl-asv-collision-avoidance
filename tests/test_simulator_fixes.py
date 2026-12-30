@@ -84,7 +84,7 @@ def test_yaw_rate_observation_uses_the_full_range_when_enabled(flag, expected):
 
 # ---------------------------------------------------------------- 실제 배 근거의 선회
 
-REAL_TURN = {"nomoto_K": 0.204, "nomoto_ref_speed_mps": 5.83}
+REAL_TURN = {"nomoto_T": 12.0, "nomoto_K": 0.233, "nomoto_ref_speed_mps": 5.83, "turn_drag_coef": 0.11}
 
 
 def _turning_circle(params, throttle):
@@ -107,8 +107,24 @@ def _turning_circle(params, throttle):
 @pytest.mark.parametrize("throttle", [0.3, 0.5, 1.0])
 def test_turning_circle_matches_published_ships_at_any_speed(throttle):
     advance, tactical = _turning_circle(ShipParams(**REAL_TURN), throttle)
-    assert 2.7 <= advance <= 3.3      # 실선 85 m 2.7, 13.6 m 어선 2.86~3.29
-    assert 2.8 <= tactical <= 3.75    # 실선 85 m 2.8, 13.6 m 어선 3.36~3.75
+    assert 2.55 <= advance <= 3.1     # 실선 28.9 m 조사선 2.55~3.09
+    assert 2.73 <= tactical <= 3.15   # 같은 배 2.73~3.08
+
+
+def test_full_speed_turn_matches_the_measured_rate_and_speed_loss():
+    """실선 28.9 m 조사선: 12.3노트에서 720도를 도는 데 약 150초."""
+    calm = (np.zeros(2), np.zeros(2), 0.0, 0.0)
+    params = ShipParams(**REAL_TURN)
+    state = ShipState(0.0, 0.0, 0.0)
+    for _ in range(300):
+        state, _ = step_ship(state, 0.0, 1.0, params, *calm, 1.0)
+    straight_speed, turned = state.u_mps, 0.0
+    for _ in range(150):
+        before = state.heading_rad
+        state, _ = step_ship(state, -1.0, 1.0, params, *calm, 1.0)
+        turned += abs(wrap_angle(state.heading_rad - before))
+    assert np.rad2deg(turned) == pytest.approx(720.0, rel=0.05)
+    assert 0.35 <= 1.0 - state.u_mps / straight_speed <= 0.5
 
 
 def test_stopped_ship_cannot_turn_and_leftover_rotation_dies_out():
@@ -117,7 +133,7 @@ def test_stopped_ship_cannot_turn_and_leftover_rotation_dies_out():
     still, _ = step_ship(ShipState(0.0, 0.0, 0.0), 1.0, 0.0, params, *calm, 60.0, substeps=240)
     assert still.heading_rad == 0.0
     spinning = ShipState(0.0, 0.0, 0.0, 0.0, 0.1)
-    for _ in range(200):
+    for _ in range(340):      # 가장 긴 시정수 약 68초의 5배
         spinning, _ = step_ship(spinning, 1.0, 0.0, params, *calm, 1.0)
     assert abs(spinning.r_rad_s) < 0.002
 
