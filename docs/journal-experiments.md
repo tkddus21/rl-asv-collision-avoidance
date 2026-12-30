@@ -45,13 +45,14 @@ python -m src.summarize_journal --condition encounter --compare enc_dqn enc_dqn_
 
 ## 시뮬레이터 수정
 
-`enc_*`, `pilot_enc_*` 설정에는 아래 네 옵션이 켜져 있다. 기본값은 모두 학술대회 논문 때의 동작이라
+`enc_*`, `pilot_enc_*` 설정에는 아래 다섯 옵션이 켜져 있다. 기본값은 모두 학술대회 논문 때의 동작이라
 기존 설정과 모델의 결과는 그대로다. 옵션이 다른 설정끼리는 수치를 직접 비교하지 않는다.
 
 | 옵션 | 값 | 고친 문제 |
 | --- | --- | --- |
 | `traffic.encounter_weather` | `true` | 잔잔한 바다의 속력으로 만날 지점을 정해, 날씨가 나쁠수록 조우가 빗나가고 쉬워졌다. 이제 그 에피소드의 실제 날씨로 예측한다 |
 | `observation.cpa_includes_current` | `true` | 관측의 상대속도·DCPA·TCPA에 해류가 빠져, 보상이 벌하는 위험과 다른 값을 보았다 |
+| `observation.yaw_rate_by_max` | `true` | 회두각속도 관측이 전타에서도 0.015에 그쳤다. 이제 이 배의 최대 회두각속도로 나눠 -1~1을 쓴다 |
 | `traffic.boundary` | `respawn` | 타선이 해역 경계에 붙어 멈추는데 속도는 남아 있었다. 이제 나간 배 대신 자선에서 500 m 이상 떨어진 경계에서 새 배가 들어온다 |
 | `traffic.reaction_turn` | `starboard` | 반응형 타선이 COLREGs와 반대인 좌현으로 피했다 |
 

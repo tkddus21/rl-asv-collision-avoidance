@@ -46,6 +46,7 @@ env:
     - 500
     include_climate_onehot: true
     cpa_includes_current: true
+    yaw_rate_by_max: true
   reward:
     shaping_alpha: 0.01
     shaping_gamma: 1.0

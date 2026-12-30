@@ -84,6 +84,9 @@ _DEFAULT_OBSERVATION: dict[str, Any] = {
     # True면 타선의 상대속도·DCPA·TCPA를 보상과 같은 대지속도(해류 포함)로 계산한다.
     # False(논문 때의 동작)면 자선 속도에서 해류가 빠져 보상과 다른 위험을 보게 된다.
     "cpa_includes_current": False,
+    # True면 회두각속도를 이 배의 최대값(nomoto_K * 최대 타각)으로 나눠 -1~1을 모두 쓴다.
+    # False(논문 때의 동작)면 2*pi로 나눠, 전타로 돌아도 0.015에 그친다.
+    "yaw_rate_by_max": False,
 }
 _DEFAULT_REWARD: dict[str, Any] = {
     "shaping_alpha": 0.01,
@@ -467,11 +470,14 @@ class ASVOceanEnv(gym.Env):
         to_goal = self._goal - own_pos
         dist_goal = float(np.hypot(*to_goal))
         bearing_goal = wrap_angle(float(np.arctan2(to_goal[1], to_goal[0])) - self._own.heading_rad)
+        yaw_ref = 2 * np.pi
+        if self.observation_cfg["yaw_rate_by_max"]:
+            yaw_ref = max(self.ship_params.nomoto_K * self.ship_params.max_rudder_rad, 1e-6)
         own_block = np.array([
             np.clip(dist_goal / scale, 0.0, 1.0),
             np.sin(bearing_goal), np.cos(bearing_goal),
             np.clip(self._own.u_mps / max_speed, 0.0, 1.0),
-            np.clip(self._own.r_rad_s / (2 * np.pi), -1.0, 1.0),
+            np.clip(self._own.r_rad_s / yaw_ref, -1.0, 1.0),
             np.sin(self._own.heading_rad), np.cos(self._own.heading_rad),
         ], dtype=np.float32)
 

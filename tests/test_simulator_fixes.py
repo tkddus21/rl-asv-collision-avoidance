@@ -71,6 +71,17 @@ def test_observed_cpa_matches_the_reward_only_when_current_is_included():
     assert not np.allclose(observed[False][3:5], observed[True][3:5], atol=1e-3)
 
 
+@pytest.mark.parametrize("flag, expected", [(False, 0.0146), (True, 1.0)])
+def test_yaw_rate_observation_uses_the_full_range_when_enabled(flag, expected):
+    env = _env("calm", n_dynamic_ships=0, observation={"yaw_rate_by_max": flag})
+    for rudder in (1.0, -1.0):
+        env.reset(seed=0)
+        env._own.x, env._own.y, env._hazards = 1000.0, 1000.0, np.zeros((0, 2))
+        for _ in range(60):
+            obs = env.step(np.array([rudder, 0.5], dtype=np.float32))[0]
+        assert obs[4] == pytest.approx(rudder * expected, rel=0.01)
+
+
 # ---------------------------------------------------------------- 해역 경계
 
 def _traffic(**kwargs):
