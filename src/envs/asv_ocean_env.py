@@ -15,7 +15,12 @@ import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
 
-from src.envs.ocean.encounter import nominal_travel_distance, place_encounters
+from src.envs.ocean.encounter import (
+    nominal_track,
+    nominal_travel_distance,
+    place_encounters,
+    weather_track,
+)
 from src.envs.ocean.fields import CLIMATE_REGISTRY, OceanState, sample_climate_regime
 from src.envs.ocean.rewards import (
     closest_point_of_approach,
@@ -65,6 +70,10 @@ _DEFAULT_TRAFFIC: dict[str, Any] = {
     # 자선 항로를 가로지르도록 배치할 타선 수. None이면 전부 무작위 배치(기존 과제)이고,
     # 정수 n이면 항상 n척, [lo, hi]면 에피소드마다 균등하게 뽑는다. 나머지는 무작위 배치.
     "encounter_ships": None,
+    # 아래 세 옵션의 기본값은 학술대회 논문 때의 동작이다. 새 실험(configs/enc_*)은 모두 바꿔 쓴다.
+    "encounter_weather": False,   # True면 조우 위치를 그 에피소드의 실제 날씨로 예측한다
+    "reaction_turn": "port",      # "starboard"면 반응형 타선이 COLREGs대로 우현으로 피한다
+    "boundary": "clip",           # "respawn"이면 해역을 나간 타선 대신 새 배가 들어온다
 }
 _DEFAULT_HAZARDS: dict[str, Any] = {"n_static": 3, "min_hazard_radius_m": 20.0}
 _DEFAULT_OBSERVATION: dict[str, Any] = {
@@ -72,6 +81,9 @@ _DEFAULT_OBSERVATION: dict[str, Any] = {
     "max_tracked_hazards": 3,
     "forecast_points_m": [200.0, 500.0],
     "include_climate_onehot": True,
+    # True면 타선의 상대속도·DCPA·TCPA를 보상과 같은 대지속도(해류 포함)로 계산한다.
+    # False(논문 때의 동작)면 자선 속도에서 해류가 빠져 보상과 다른 위험을 보게 된다.
+    "cpa_includes_current": False,
 }
 _DEFAULT_REWARD: dict[str, Any] = {
     "shaping_alpha": 0.01,
@@ -225,6 +237,8 @@ class ASVOceanEnv(gym.Env):
             rng=self._rng,
             reactive_fraction=self.traffic_cfg["reactive_fraction"],
             reaction_radius_m=self.traffic_cfg["reaction_radius_m"],
+            reaction_turn=self.traffic_cfg["reaction_turn"],
+            boundary=self.traffic_cfg["boundary"],
         )
 
         self._ocean: OceanState | None = None
@@ -302,13 +316,21 @@ class ASVOceanEnv(gym.Env):
         if spec is None:  # 난수를 소비하지 않아 기존 과제의 에피소드가 그대로 유지된다
             return
         n = int(spec) if np.isscalar(spec) else int(self._rng.integers(spec[0], spec[1] + 1))
-        if self._nominal_distance is None:
-            self._nominal_distance = nominal_travel_distance(
-                self.ship_params, self.max_episode_time_s, self.dt_s
+        rng = self._rng
+        if self.traffic_cfg["encounter_weather"]:
+            # 배치용 난수를 먼저 떼어 낸다. 예측 뒤에 공용 난수를 더 쓰면 실제 날씨가 예측과 달라진다.
+            rng = np.random.default_rng(int(self._rng.integers(2**63)))
+            track = weather_track(
+                start, goal, self._own.heading_rad, self.ship_params, self._ocean,
+                self.max_episode_time_s, self.dt_s, self.physics_substeps,
             )
-        self._n_encounters = place_encounters(
-            self._traffic, n, start, goal, self._nominal_distance, self.dt_s, self._rng
-        )
+        else:
+            if self._nominal_distance is None:
+                self._nominal_distance = nominal_travel_distance(
+                    self.ship_params, self.max_episode_time_s, self.dt_s
+                )
+            track = nominal_track(start, goal, self._nominal_distance)
+        self._n_encounters = place_encounters(self._traffic, n, track, self.dt_s, rng)
 
     def _sample_free_point(
         self, exclude_zones: list[tuple[np.ndarray, float]], min_radius: float = 0.0
@@ -537,6 +559,8 @@ class ASVOceanEnv(gym.Env):
         own_vel = np.array([
             self._own.u_mps * np.cos(self._own.heading_rad), self._own.u_mps * np.sin(self._own.heading_rad)
         ])
+        if self.observation_cfg["cpa_includes_current"]:
+            own_vel = own_vel + self._ocean.query_current(own_pos)
         positions = self._traffic.positions()
         velocities = self._traffic.velocities()
         pad_row = np.array([1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0], dtype=np.float32)

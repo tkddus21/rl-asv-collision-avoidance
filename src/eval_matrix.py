@@ -25,17 +25,21 @@ from src.utils import load_config, make_env, resolve_run
 EVAL_SEED_BASE = 10_000
 
 # 조건 이름 -> env 블록에 덮어쓸 값. 래퍼(이산화·행동 반복)와 보상은 정책의 설정을 따른다.
-_ENC = {"encounter_ships": [1, 3]}
+_ENC = {"encounter_ships": [1, 3], "encounter_weather": True,
+        "reaction_turn": "starboard", "boundary": "respawn"}
+# 학술대회 논문의 타선. 관측(cpa_includes_current)은 정책이 학습한 설정을 그대로 쓴다.
+_PAPER = {"encounter_ships": None, "encounter_weather": False,
+          "reaction_turn": "port", "boundary": "clip"}
 CONDITIONS: dict[str, dict[str, Any]] = {
     "encounter": {"traffic": {"n_dynamic_ships": 4, **_ENC}},             # 학습과 같은 분포
-    "encounter4": {"traffic": {"n_dynamic_ships": 4, "encounter_ships": 4}},
+    "encounter4": {"traffic": {"n_dynamic_ships": 4, **_ENC, "encounter_ships": 4}},
     "ships8": {"traffic": {"n_dynamic_ships": 8, **_ENC}},
     "ships16": {"traffic": {"n_dynamic_ships": 16, **_ENC}},
     "moderate": {
         "traffic": {"n_dynamic_ships": 4, **_ENC},
         "climate": {"mode": "fixed", "fixed_regime": "moderate"},
     },
-    "original": {"traffic": {"n_dynamic_ships": 4, "encounter_ships": None}},  # 학술대회 논문 조건
+    "original": {"traffic": {"n_dynamic_ships": 4, **_PAPER}},  # 학술대회 논문 조건
 }
 BASELINE_CONFIG = "configs/enc_a2c_c.yaml"  # 기준선은 연속 행동 설정의 환경에서 굴린다
 

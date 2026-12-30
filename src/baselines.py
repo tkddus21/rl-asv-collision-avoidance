@@ -11,10 +11,9 @@ from __future__ import annotations
 
 import numpy as np
 
+from src.envs.ocean.encounter import STRAIGHT_RUDDER_GAIN
 from src.envs.ocean.rewards import closest_point_of_approach
 from src.envs.ocean.ship_dynamics import wrap_angle
-
-RUDDER_GAIN = 2.0
 
 
 class StraightPolicy:
@@ -26,7 +25,7 @@ class StraightPolicy:
         to_goal = self.env._goal - np.array([own.x, own.y])
         course = float(np.arctan2(to_goal[1], to_goal[0])) + self._offset()
         error = wrap_angle(course - own.heading_rad)
-        return np.array([np.clip(RUDDER_GAIN * error, -1.0, 1.0), 1.0], dtype=np.float32)
+        return np.array([np.clip(STRAIGHT_RUDDER_GAIN * error, -1.0, 1.0), 1.0], dtype=np.float32)
 
     def _offset(self) -> float:
         return 0.0

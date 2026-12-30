@@ -31,6 +31,9 @@ env:
     encounter_ships:
     - 1
     - 3
+    encounter_weather: true
+    reaction_turn: starboard
+    boundary: respawn
   hazards:
     n_static: 3
     min_hazard_radius_m: 20.0
@@ -41,6 +44,7 @@ env:
     - 200
     - 500
     include_climate_onehot: true
+    cpa_includes_current: true
   reward:
     shaping_alpha: 0.01
     shaping_gamma: 1.0
