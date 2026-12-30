@@ -23,6 +23,10 @@ class ShipParams:
     max_rudder_rad: float = np.deg2rad(35.0)
     nomoto_T: float = 8.0            # 회두 시정수 [s]
     nomoto_K: float = 0.15           # 회두 게인
+    # None이면 속력과 무관하게 돈다(논문 때의 동작. 멈춰서도 제자리에서 돈다). 값을 주면 위의 K, T를
+    # 그 속력에서의 값으로 보고 K는 속력에 비례, T는 반비례하게 바꾼다. 그러면 선회권의 크기(배 길이의
+    # 배수)가 속력과 거의 무관해져 실제 배와 같아진다. 값의 근거는 docs/journal-experiments.md 참고.
+    nomoto_ref_speed_mps: float | None = None
     surge_time_const_s: float = 15.0  # 추력 -> 속도 1차 지연 시정수
     # 항력 계수는 추력항의 최대 가속(max_speed/surge_time_const ≈ 0.47 m/s²)과 균형이
     # 맞도록 캘리브레이션되어 있다. 전속·무교란 평형 속도 ≈ 5.9 m/s (max의 84%),
@@ -41,6 +45,19 @@ class ShipState:
     heading_rad: float
     u_mps: float = 0.0
     r_rad_s: float = 0.0
+
+
+# 선회 근거로 쓴 자료의 최저 속력(2노트). 이보다 느리면 T를 더 늘리지 않는다. 그러지 않으면
+# 멈춘 배의 회전이 영원히 줄지 않는다.
+MIN_YAW_DAMPING_SPEED_MPS = 1.03
+
+
+def nomoto_at_speed(params: ShipParams, u_mps: float) -> tuple[float, float]:
+    """현재 속력에서의 (K, T)."""
+    ref = params.nomoto_ref_speed_mps
+    if ref is None:
+        return params.nomoto_K, params.nomoto_T
+    return params.nomoto_K * u_mps / ref, params.nomoto_T * ref / max(u_mps, MIN_YAW_DAMPING_SPEED_MPS)
 
 
 def relative_wind(state: ShipState, wind_uv: np.ndarray) -> tuple[float, float]:
@@ -88,7 +105,8 @@ def step_ship(
 
     for _ in range(substeps):
         # 회두: 1차 Nomoto 모델
-        r_dot = (params.nomoto_K * delta - r) / params.nomoto_T
+        gain, time_const = nomoto_at_speed(params, u)
+        r_dot = (gain * delta - r) / time_const
         r = r + r_dot * h
         psi = wrap_angle(psi + r * h)
 

@@ -120,6 +120,7 @@ def test_main_configs_share_env_and_differ_from_paper_only_by_the_simulator_opti
     paper = _config("dqn_ocean_calm_600k")["env"]
     paper["traffic"] |= {"encounter_ships": [1, 3], "encounter_weather": True,
                          "reaction_turn": "starboard", "boundary": "respawn"}
+    paper["ship"] |= {"nomoto_K": 0.204, "nomoto_ref_speed_mps": 5.83}
     paper["observation"] |= {"cpa_includes_current": True, "yaw_rate_by_max": True}
     paper.pop("discretize")
     for name in run_journal.MAIN:

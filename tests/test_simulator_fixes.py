@@ -6,7 +6,7 @@ from src.baselines import StraightPolicy
 from src.envs.asv_ocean_env import ASVOceanEnv
 from src.envs.ocean.encounter import weather_track
 from src.envs.ocean.rewards import closest_point_of_approach
-from src.envs.ocean.ship_dynamics import ShipState
+from src.envs.ocean.ship_dynamics import ShipParams, ShipState, step_ship, wrap_angle
 from src.envs.ocean.traffic import OtherShip, TrafficManager
 
 SHIP_BLOCK = -8 * 5     # 관측 맨 뒤의 타선 5척 x 8항목
@@ -80,6 +80,46 @@ def test_yaw_rate_observation_uses_the_full_range_when_enabled(flag, expected):
         for _ in range(60):
             obs = env.step(np.array([rudder, 0.5], dtype=np.float32))[0]
         assert obs[4] == pytest.approx(rudder * expected, rel=0.01)
+
+
+# ---------------------------------------------------------------- 실제 배 근거의 선회
+
+REAL_TURN = {"nomoto_K": 0.204, "nomoto_ref_speed_mps": 5.83}
+
+
+def _turning_circle(params, throttle):
+    """타각 35도 우현 선회의 (선회종거, 전술직경)을 배 길이의 배수로 잰다."""
+    calm = (np.zeros(2), np.zeros(2), 0.0, 0.0)
+    state = ShipState(0.0, 0.0, 0.0)
+    for _ in range(300):
+        state, _ = step_ship(state, 0.0, throttle, params, *calm, 1.0)
+    state.x = state.y = turned = 0.0
+    advance = None
+    while turned < np.pi:
+        before = state.heading_rad
+        state, _ = step_ship(state, -1.0, throttle, params, *calm, 0.1)
+        turned += abs(wrap_angle(state.heading_rad - before))
+        if advance is None and turned >= np.pi / 2:
+            advance = state.x / params.length_m
+    return advance, -state.y / params.length_m
+
+
+@pytest.mark.parametrize("throttle", [0.3, 0.5, 1.0])
+def test_turning_circle_matches_published_ships_at_any_speed(throttle):
+    advance, tactical = _turning_circle(ShipParams(**REAL_TURN), throttle)
+    assert 2.7 <= advance <= 3.3      # 실선 85 m 2.7, 13.6 m 어선 2.86~3.29
+    assert 2.8 <= tactical <= 3.75    # 실선 85 m 2.8, 13.6 m 어선 3.36~3.75
+
+
+def test_stopped_ship_cannot_turn_and_leftover_rotation_dies_out():
+    calm = (np.zeros(2), np.zeros(2), 0.0, 0.0)
+    params = ShipParams(**REAL_TURN)
+    still, _ = step_ship(ShipState(0.0, 0.0, 0.0), 1.0, 0.0, params, *calm, 60.0, substeps=240)
+    assert still.heading_rad == 0.0
+    spinning = ShipState(0.0, 0.0, 0.0, 0.0, 0.1)
+    for _ in range(200):
+        spinning, _ = step_ship(spinning, 1.0, 0.0, params, *calm, 1.0)
+    assert abs(spinning.r_rad_s) < 0.002
 
 
 # ---------------------------------------------------------------- 해역 경계
