@@ -62,7 +62,7 @@ python -m src.summarize_journal --condition encounter --compare enc_dqn enc_dqn_
 
 기준은 길이 28.9 m인 노르웨이 조사선 Gunnerus의 실선 선회시험이다
 ([Tjøswold 2012, NTNU 석사논문](https://hdl.handle.net/11250/238163), 표 5.3~5.6, 그림 5.7, 5.8, 5.13, 5.15).
-거리는 배 길이(L)의 배수다.
+거리는 배 길이(L)의 배수다. 참고한 문헌 전체는 [docs/paper/reference.md](paper/reference.md)에 있다.
 
 | 항목 | 실선 28.9 m | 수정 전 시뮬레이터 | 지금 시뮬레이터 |
 | --- | --- | --- | --- |
