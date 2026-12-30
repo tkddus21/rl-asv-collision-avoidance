@@ -118,7 +118,7 @@ def test_avoidance_needed_in_encounters():
 
 # ---------------------------------------------------------------- 설정
 
-def test_main_configs_share_env_and_differ_from_paper_only_by_the_simulator_options():
+def test_main_configs_share_env_and_differ_from_paper_only_by_the_documented_changes():
     paper = _config("dqn_ocean_calm_600k")["env"]
     paper["climate"] = {"mode": "random", "weights": {"calm": 0.5, "moderate": 0.5}}
     paper["traffic"] |= {"encounter_ships": [1, 3], "encounter_weather": True,
@@ -126,6 +126,7 @@ def test_main_configs_share_env_and_differ_from_paper_only_by_the_simulator_opti
     paper["ship"] |= {"nomoto_T": 12.0, "nomoto_K": 0.233,
                       "nomoto_ref_speed_mps": 5.83, "turn_drag_coef": 0.11}
     paper["observation"] |= {"cpa_includes_current": True, "yaw_rate_by_max": True}
+    paper["reward"]["cpa_penalty_scale"] = 1.0
     paper.pop("discretize")
     for name in run_journal.MAIN:
         env = _config(name)["env"]
